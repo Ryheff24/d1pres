@@ -58,9 +58,17 @@ cc -O2 -Wall -c ../c/d1testgate.c -o "$build/d1testgate.o"
 # Apple's linker requires 8-byte-aligned Mach-O members; GNU ar on PATH does not supply them.
 /usr/bin/ar rcs "$build/libd1testgate.a" "$build/d1netgate.o" "$build/d1testgate.o"
 
+echo "== gate (the machine-wide scheduler; the hook lets it wrap an emit or a test binary, hook/launchergate.go)"
+# Built from machine-load, which is not under git and which any agent session can write: the hash
+# printed below is the source this install compiles. The hook accepts only this root-owned copy.
+gate_src=/Users/ryanheffernan/Documents/projects/machine-load/gate/gate.c
+cp "$gate_src" "$build/gate.c"
+echo "gate.c sha256 $(shasum -a 256 "$build/gate.c" | cut -d' ' -f1)"
+cc -O2 -std=gnu11 -Wall -Wextra -Wno-sign-compare -o "$build/gate" "$build/gate.c"
+
 echo "== install (root-owned, sudo)"
 sudo install -d -o root -g wheel -m 0755 "$install_dir"
-sudo install -o root -g wheel -m 0755 "$build/d1-nonet" "$build/d1-localonly" "$build/d1-agent-hook" "$build/d1-orkey" "$install_dir/"
+sudo install -o root -g wheel -m 0755 "$build/d1-nonet" "$build/d1-localonly" "$build/d1-agent-hook" "$build/d1-orkey" "$build/gate" "$install_dir/"
 # d1-orkey.env names the key in 1Password (a reference, not the key) for op run, only when
 # D1_ORKEY_REF is given; otherwise the login Keychain is the source and no env file is written.
 if [ -n "${D1_ORKEY_REF:-}" ] && [ ! -f "$install_dir/d1-orkey.env" ]; then

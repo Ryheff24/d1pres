@@ -1,0 +1,110 @@
+package hook
+
+import (
+	"path/filepath"
+	"strings"
+)
+
+// The machine-wide scheduler (owner, 2026-12-13: "Yes, share one", after the Mac ran hot with
+// clang, TLC and ffmpeg from two projects that each scheduled only against their own ledger).
+// gate is built from /Users/ryanheffernan/Documents/projects/machine-load/gate/gate.c and
+// installed root-owned beside the launchers by install.sh. It may wrap a launcher command; the
+// launcher still contains everything it runs, so gate adds a queue in front and nothing else.
+// The owner, the same evening: clang outside gate "taking 4 cores unrestricted" while Java runs
+// is what maxes the machine; "the game itself should be running outside". So under gate a
+// launcher runs only an emit or a test binary, and a game run or a server starts outside it.
+
+// GatePath is the root-owned gate the launcher form accepts, spelled exactly.
+func GatePath(config Config) string {
+	return config.LauncherDirectory + "/gate"
+}
+
+// gatePrefix strips "GATE [--cores N] [--mem SIZE] [--name NAME] --" from the front of words,
+// which LauncherForm has already cleared of shell syntax and assignments. gated says whether it
+// was there; why is a refusal. Only the installed gate, spelled exactly, is accepted: a gate the
+// user's processes can write could run anything with the sandbox off.
+func gatePrefix(words []string, config Config) ([]string, bool, string) {
+	if len(words) == 0 || filepath.Base(words[0]) != "gate" {
+		return words, false, ""
+	}
+	if words[0] != GatePath(config) {
+		return nil, false, "sandbox off: " + words[0] + " is not the installed gate; a launcher command runs under gate only as " +
+			GatePath(config) + ", spelled exactly"
+	}
+	rest := words[1:]
+	for len(rest) >= 2 && rest[0] != "--" {
+		option, value := rest[0], rest[1]
+		valid := false
+		switch option {
+		case "--cores":
+			valid = isCount(value)
+		case "--mem":
+			valid = isMemSize(value)
+		case "--name":
+			valid = isGateName(value)
+		}
+		if !valid {
+			return nil, false, "sandbox off: before \"--\" gate takes only --cores N (1 to 99), --mem SIZE (digits, then K, M or G) " +
+				"and --name NAME (letters, digits, _ and -); \"" + option + " " + value + "\" is not one"
+		}
+		rest = rest[2:]
+	}
+	if len(rest) == 0 || rest[0] != "--" {
+		return nil, false, "sandbox off: end gate's options with \"--\", then the launcher: " + GatePath(config) +
+			" --cores N --mem SIZE --name NAME -- " + config.LauncherDirectory + "/d1-nonet PROGRAM ARGS"
+	}
+	return rest[1:], true, ""
+}
+
+// gatedProgram returns "" when words (the launcher, the program, its arguments) may run under
+// gate: d1-nonet running an emit of the release d1-recomp, or a test binary. Anything else is
+// refused with the reason.
+func gatedProgram(words []string, config Config) string {
+	nonet := config.LauncherDirectory + "/d1-nonet"
+	recomp := filepath.Join(config.Root, "d1-server/target/release/d1-recomp")
+	if len(words) >= 3 && words[0] == nonet && words[1] == recomp && words[2] == "emit" {
+		return ""
+	}
+	if len(words) >= 2 && words[0] == nonet && isTestBinary(words[1], config) {
+		return ""
+	}
+	return "sandbox off: under gate a launcher runs only an emit (" + nonet + " " + recomp + " emit ARGS) or a test binary; " +
+		"game runs and servers start outside gate (owner, 2026-12-13)"
+}
+
+// usesGate reports whether a command that passed LauncherForm starts with the gate, so its
+// install is checked as the launcher's is.
+func usesGate(command string, config Config) bool {
+	words := skipAssignments(strings.Fields(command))
+	return len(words) > 0 && words[0] == GatePath(config)
+}
+
+// isCount reports whether value is a whole number from 1 to 99.
+func isCount(value string) bool {
+	if len(value) < 1 || len(value) > 2 || value == "0" || value == "00" {
+		return false
+	}
+	return strings.Trim(value, "0123456789") == ""
+}
+
+// isMemSize reports whether value is 1 to 4 digits, optionally followed by K, M or G.
+func isMemSize(value string) bool {
+	number := strings.TrimRight(value, "KMG")
+	if len(value)-len(number) > 1 || len(number) < 1 || len(number) > 4 {
+		return false
+	}
+	return strings.Trim(number, "0123456789") == ""
+}
+
+// isGateName reports whether value is 1 to 40 letters, digits, _ or -.
+func isGateName(value string) bool {
+	if len(value) < 1 || len(value) > 40 {
+		return false
+	}
+	for _, character := range value {
+		if character != '_' && character != '-' && !isAlphanumeric(character) {
+			return false
+		}
+	}
+	return true
+}

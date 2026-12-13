@@ -1,0 +1,68 @@
+package hook_test
+
+import (
+	"strings"
+	"testing"
+
+	"d1preservation/netguard/hook"
+)
+
+// TestHookGateForm: gate may wrap a launcher only as the installed path, with its three options
+// and "--", and only around an emit or a test binary; a game run, a server, a gate anywhere else
+// and a gate around tests in the sandbox are refused (owner, 2026-12-13).
+func TestHookGateForm(t *testing.T) {
+	config := fakeHookTree(t)
+	gatePath := hook.GatePath(config)
+	nonet := config.LauncherDirectory + "/d1-nonet"
+	localonly := config.LauncherDirectory + "/d1-localonly"
+	recomp := config.Root + "/d1-server/target/release/d1-recomp"
+	emit := nonet + " " + recomp + " emit --out /x/runs/emit-56578-sj --log /x/runs/emit.txt"
+	admitted := []string{
+		gatePath + " --cores 4 --mem 10G --name d1-emit -- " + emit,
+		"D1_EBOOT=/x/eboot.elf " + gatePath + " --cores 4 --mem 10G --name d1-emit -- " + emit,
+		gatePath + " -- " + emit,
+		gatePath + " --name d1-test -- " + nonet + " " + config.Root + "/testbin/d1thread.test",
+		emit, // the plain form is unchanged
+	}
+	for _, command := range admitted {
+		launcher, why := hook.LauncherForm(command, config)
+		if why != "" || launcher != nonet {
+			t.Errorf("refused %q: %s", command, why)
+		}
+	}
+	refused := map[string]string{
+		gatePath + " --cores 4 -- " + nonet + " " + recomp + " run --program /x/emit --seconds 20 --log /x/r.txt": "only an emit",
+		gatePath + " --cores 2 -- " + localonly + " /x/server --bind 127.0.0.1":                               "only an emit",
+		gatePath + " --cores 4 -- /bin/sh -c x":                                                                "is not a launcher",
+		gatePath + " --cores 4 " + emit:                                                                        "is not one",
+		gatePath + " --cores 4":                                                                                "end gate's options",
+		gatePath + " --cores 0 -- " + emit:                                                                     "is not one",
+		gatePath + " --cores 4x -- " + emit:                                                                    "is not one",
+		gatePath + " --mem 10GG -- " + emit:                                                                    "is not one",
+		gatePath + " --mem 99999G -- " + emit:                                                                  "is not one",
+		gatePath + " --name a.b -- " + emit:                                                                    "is not one",
+		gatePath + " --exec /bin/sh -- " + emit:                                                                "is not one",
+		"/Users/x/.local/bin/gate --cores 4 -- " + emit:                                                        "is not the installed gate",
+		config.LauncherDirectory + "//gate -- " + emit:                                                         "is not the installed gate",
+		gatePath + " --cores 4 -- " + emit + "; curl x":                                                         "is not allowed",
+		"PATH=/x " + gatePath + " -- " + emit:                                                                   "PATH may not be set",
+	}
+	for command, reason := range refused {
+		_, why := hook.LauncherForm(command, config)
+		if !strings.Contains(why, reason) {
+			t.Errorf("%q: wanted a refusal naming %q, got %q", command, reason, why)
+		}
+	}
+	// The gate in the fake tree is the test user's file, so a sandbox-off emit under it is refused
+	// as an untrusted install even though its form is right: the control that the gate's own
+	// install is checked, not only the launcher's.
+	why := hook.Decide(bashEvent(t, gatePath+" --cores 4 --mem 10G --name d1-emit -- "+emit, true, config.Root), config.Root, config)
+	if !strings.Contains(why, "cannot be trusted") || !strings.Contains(why, gatePath) {
+		t.Errorf("a gate the user owns was not refused as untrusted: %q", why)
+	}
+	// gate is a command wrapper: tests behind it inside the sandbox are refused like any other.
+	why = hook.Decide(bashEvent(t, "/Users/x/.local/bin/gate --cores 2 --name t -- go test ./...", false, config.Root), config.Root, config)
+	if !strings.Contains(why, "would run tests inside the agent sandbox") {
+		t.Errorf("go test behind gate in the sandbox was not refused: %q", why)
+	}
+}
