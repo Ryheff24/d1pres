@@ -360,10 +360,16 @@ func decideInRepository(call event, command string, code string, config Config) 
 }
 
 // decideSandboxOff applies the sandbox-off rules: the launcher form, or an elevated tool from an
-// elevated model's session.
+// elevated model's session. A launcher command under gate (launchergate.go) needs the gate's
+// install to be root-owned too, as the launcher's is.
 func decideSandboxOff(call event, command string, config Config) string {
 	launcher, why := LauncherForm(command, config)
 	if why == "" {
+		if usesGate(command, config) {
+			if untrusted := RootOwned(GatePath(config)); untrusted != "" {
+				return untrusted
+			}
+		}
 		return RootOwned(launcher)
 	}
 	if unsandboxedHarness(call) {
@@ -557,6 +563,7 @@ type commandWrapper struct {
 // go test ./..." ran tests inside the sandbox past a check that read only the first word (review of
 // PR 9, R5); a game binary or an excluded program behind one of these was missed the same way. A
 // shell's -c string is split into words like the rest, so "bash -c 'go test'" reads as go test.
+// gate is the machine-wide scheduler (launchergate.go): "gate -- go test ./..." is a test run too.
 var commandWrappers = map[string]commandWrapper{
 	"env":        {values: "uPC", long: []string{"--unset", "--chdir"}},
 	"command":    {},
@@ -572,6 +579,7 @@ var commandWrappers = map[string]commandWrapper{
 	"sh":         {values: "o"},
 	"bash":       {values: "o"},
 	"zsh":        {values: "o"},
+	"gate":       {long: []string{"--cores", "--mem", "--name"}},
 }
 
 // commandWords is one command segment's words from the program that runs on: quote marks around
@@ -658,11 +666,13 @@ func isAssignment(word string) bool {
 	return found && name != "" && strings.Trim(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") == ""
 }
 
-// LauncherForm accepts one plain command: D1_* assignments (never D1_NET*), then a launcher from
-// the launcher directory spelled exactly, then the program by absolute path (for d1-nonet, a game
-// binary built in this repository; for d1-localonly, anything but one), then arguments. No quotes,
-// $, backquotes, ; & | < > or newlines, so the launcher is the only program the shell starts, and
-// nothing but D1_* variables is added to the environment it starts with. It returns the launcher.
+// LauncherForm accepts one plain command: D1_* assignments (never D1_NET*), then optionally the
+// installed gate with its options and "--" (launchergate.go; only around an emit or a test
+// binary), then a launcher from the launcher directory spelled exactly, then the program by
+// absolute path (for d1-nonet, a game binary built in this repository; for d1-localonly, anything
+// but one), then arguments. No quotes, $, backquotes, ; & | < > or newlines, so the gate and the
+// launcher are the only programs the shell starts, and nothing but D1_* variables is added to the
+// environment they start with. It returns the launcher.
 func LauncherForm(command string, config Config) (string, string) {
 	for _, character := range command {
 		if !strings.ContainsRune(" \t_./:,=@%+-", character) && !isAlphanumeric(character) {
@@ -676,6 +686,10 @@ func LauncherForm(command string, config Config) (string, string) {
 			return "", "sandbox off: " + name + " may not be set; only D1_* variables, never D1_NET*, reach the launcher"
 		}
 		words = words[1:]
+	}
+	words, gated, why := gatePrefix(words, config)
+	if why != "" {
+		return "", why
 	}
 	nonet := config.LauncherDirectory + "/d1-nonet"
 	localonly := config.LauncherDirectory + "/d1-localonly"
@@ -695,6 +709,11 @@ func LauncherForm(command string, config Config) (string, string) {
 		return "", "sandbox off: d1-localonly runs a program named by its absolute path, never a game binary (those run under d1-nonet)"
 	case words[0] == localonly && runsTests(words[1:], config):
 		return "", "sandbox off: tests run only under d1-nonet, never d1-localonly: every test runs inside the network sandbox (containment/agent-containment.md, Tests)"
+	}
+	if gated {
+		if why := gatedProgram(words, config); why != "" {
+			return "", why
+		}
 	}
 	return words[0], ""
 }
