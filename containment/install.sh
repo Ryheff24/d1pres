@@ -59,12 +59,14 @@ cc -O2 -Wall -c ../c/d1testgate.c -o "$build/d1testgate.o"
 /usr/bin/ar rcs "$build/libd1testgate.a" "$build/d1netgate.o" "$build/d1testgate.o"
 
 echo "== gate (the machine-wide scheduler; the hook lets it wrap an emit or a test binary, hook/launchergate.go)"
-# Built from machine-load, which is not under git and which any agent session can write: the hash
-# printed below is the source this install compiles. The hook accepts only this root-owned copy.
-gate_src=/Users/ryanheffernan/Documents/projects/machine-load/gate/gate.c
-cp "$gate_src" "$build/gate.c"
-echo "gate.c sha256 $(shasum -a 256 "$build/gate.c" | cut -d' ' -f1)"
-cc -O2 -std=gnu11 -Wall -Wextra -Wno-sign-compare -o "$build/gate" "$build/gate.c"
+# Built from machine-load, which any agent session can write: the hashes printed below are the
+# sources this install compiles, gate.c and the headers beside it, copied here first. The hook
+# accepts only this root-owned copy.
+gate_src=/Users/ryanheffernan/Documents/projects/machine-load/gate
+mkdir "$build/gate-src"
+cp "$gate_src"/gate.c "$gate_src"/*.h "$build/gate-src/"
+(cd "$build/gate-src" && shasum -a 256 gate.c *.h)
+cc -O2 -std=gnu11 -Wall -Wextra -Wno-sign-compare -o "$build/gate" "$build/gate-src/gate.c"
 
 echo "== install (root-owned, sudo)"
 sudo install -d -o root -g wheel -m 0755 "$install_dir"
