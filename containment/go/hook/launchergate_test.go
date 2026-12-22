@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"d1preservation/netguard/gate"
 	"d1preservation/netguard/hook"
 )
 
@@ -87,5 +88,51 @@ func TestHookGateForm(t *testing.T) {
 	why := hook.Decide(bashEvent(t, "/Users/x/.local/bin/gate --cores 2 --name t -- go test ./...", false, config.Root), config.Root, config)
 	if !strings.Contains(why, "would run tests inside the agent sandbox") {
 		t.Errorf("go test behind gate in the sandbox was not refused: %q", why)
+	}
+}
+
+// TestHookGateIsNotContainment (owner, 2026-12-22: "are you properly testing cases where thats
+// skipped like the game attempted to run inside gate but without containemt?"): gate only queues, so
+// a game program started by gate with no launcher is refused. Every game program, behind the
+// installed gate, the user's own and a bare "gate", with the agent sandbox off and on, from this
+// repository and from another project, plain or behind one more wrapper.
+func TestHookGateIsNotContainment(t *testing.T) {
+	config := fakeHookTree(t)
+	nonet := config.LauncherDirectory + "/d1-nonet"
+	gates := []string{hook.GatePath(config), "/Users/x/.local/bin/gate", "gate"}
+	directories := []string{config.Root, t.TempDir()}
+	for _, name := range gate.GameBinaries {
+		program := config.Root + "/d1-server/target/release/" + name
+		for _, gatePath := range gates {
+			queued := gatePath + " --cores 5 --mem 7G --name d1-game -- "
+			skipped := []string{
+				queued + program + " run",
+				gatePath + " -- " + program + " run",
+				gatePath + " " + program + " run",
+				"D1_ROOT=/x " + queued + program + " run",
+				queued + "/usr/bin/env D1_X=1 " + program + " run",
+				queued + "/bin/sh -c '" + program + " run'",
+				queued + gatePath + " -- " + program + " run",
+				"/usr/bin/nice -n 5 " + queued + program + " run",
+				"cd " + config.Root + " && " + queued + "./" + name + " run",
+			}
+			for _, directory := range directories {
+				for _, sandboxOff := range []bool{true, false} {
+					for _, command := range skipped {
+						why := hook.Decide(bashEvent(t, command, sandboxOff, directory), directory, config)
+						if !strings.Contains(why, "runs game code") {
+							t.Errorf("sandbox off %t, from %s: a game with no launcher was not refused as one: %q: %q", sandboxOff, directory, command, why)
+						}
+					}
+					// The control: with the launcher in between, this rule is not what decides, so the
+					// refusals above come from the missing launcher and not from gate or the name.
+					command := queued + nonet + " " + program + " run"
+					why := hook.Decide(bashEvent(t, command, sandboxOff, directory), directory, config)
+					if strings.Contains(why, "runs game code") {
+						t.Errorf("sandbox off %t, from %s: %q was refused as a game with no launcher: %q", sandboxOff, directory, command, why)
+					}
+				}
+			}
+		}
 	}
 }
