@@ -2,6 +2,7 @@ package hook
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -10,13 +11,21 @@ import (
 // gate is built from /Users/ryanheffernan/Documents/projects/machine-load/gate/gate.c and
 // installed root-owned beside the launchers by install.sh. It may wrap a launcher command; the
 // launcher still contains everything it runs, so gate adds a queue in front and nothing else.
-// The owner, the same evening: clang outside gate "taking 4 cores unrestricted" while Java runs
-// is what maxes the machine; "the game itself should be running outside". So under gate a
-// launcher runs only an emit or a test binary, and a game run or a server starts outside it.
+// Under gate a launcher runs a test binary or one of gatedCommands. Until 2026-12-22 game runs
+// started only outside gate (owner, 2026-12-13); now they may wait their turn in it, and outside it
+// they start as before. Servers, and the owner's own play, start only outside it.
 
 // GatePath is the root-owned gate the launcher form accepts, spelled exactly.
 func GatePath(config Config) string {
 	return config.LauncherDirectory + "/gate"
+}
+
+// gatedCommands are the game binaries gate may queue, by name in d1-server/target/release, each with
+// the first arguments it may have there. d1-srv play is left out: the owner at the machine never
+// waits in a queue.
+var gatedCommands = map[string][]string{
+	"d1-recomp": {"emit", "run"},
+	"d1-srv":    {"number", "walkthrough", "queue"},
 }
 
 // gatePrefix strips "GATE [--cores N] [--mem SIZE] [--name NAME] --" from the front of words,
@@ -57,19 +66,22 @@ func gatePrefix(words []string, config Config) ([]string, bool, string) {
 }
 
 // gatedProgram returns "" when words (the launcher, the program, its arguments) may run under
-// gate: d1-nonet running an emit of the release d1-recomp, or a test binary. Anything else is
-// refused with the reason.
+// gate: d1-nonet running one of gatedCommands or a test binary. Anything else is refused with the
+// reason.
 func gatedProgram(words []string, config Config) string {
 	nonet := config.LauncherDirectory + "/d1-nonet"
-	recomp := filepath.Join(config.Root, "d1-server/target/release/d1-recomp")
-	if len(words) >= 3 && words[0] == nonet && words[1] == recomp && words[2] == "emit" {
-		return ""
+	release := filepath.Join(config.Root, "d1-server/target/release")
+	if len(words) >= 3 && words[0] == nonet {
+		name := filepath.Base(words[1])
+		if words[1] == filepath.Join(release, name) && slices.Contains(gatedCommands[name], words[2]) {
+			return ""
+		}
 	}
 	if len(words) >= 2 && words[0] == nonet && isTestBinary(words[1], config) {
 		return ""
 	}
-	return "sandbox off: under gate a launcher runs only an emit (" + nonet + " " + recomp + " emit ARGS) or a test binary; " +
-		"game runs and servers start outside gate (owner, 2026-12-13)"
+	return "sandbox off: under gate " + nonet + " runs only d1-recomp emit or run, d1-srv number, walkthrough or queue (both in " +
+		release + "), or a test binary; servers and the owner's play start outside gate"
 }
 
 // usesGate reports whether a command that passed LauncherForm starts with the gate, so its
