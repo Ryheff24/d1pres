@@ -3,6 +3,10 @@
 # install.sh. Run by the owner, in their own terminal, outside any sandbox, after merging there:
 #   bash /Users/ryanheffernan/Documents/projects/d1preservation/containment/update.sh          update and install
 #   bash /Users/ryanheffernan/Documents/projects/d1preservation/containment/update.sh check    report only, change nothing
+#   bash /Users/ryanheffernan/Documents/projects/d1preservation/containment/update.sh files    update, do not install
+# "files" is for a change of the game policy: the game programs carry its text, so they are rebuilt
+# from the new files before install.sh runs its controls on them. Until the install is done, the
+# installed launcher and the new files disagree and every game run is refused.
 # main is cloned fresh into a folder in your home that no agent or contained program can write
 # (they write only in this repository, temporary space and cargo's caches), so nothing left in this
 # repository chooses what is checked out. Files here that differ from main are listed, then
@@ -16,8 +20,8 @@ root=/Users/ryanheffernan/Documents/projects/d1preservation
 url=https://github.com/Ryheff24/d1pres.git
 mode=${1:-update}
 case "$mode" in
-  update|check) ;;
-  *) echo "usage: bash $0 [check]"; exit 2 ;;
+  update|check|files) ;;
+  *) echo "usage: bash $0 [check|files]"; exit 2 ;;
 esac
 mkdir -p "$root/runs"
 log=$(mktemp "$root/runs/containment-update-XXXXXX")
@@ -82,6 +86,11 @@ if ! g diff --quiet -- containment CLAUDE.md; then
   echo "STOP: after the checkout these still differ from main:"; g diff --stat -- containment CLAUDE.md; exit 2
 fi
 echo "== containment/ and CLAUDE.md now match main $(g rev-parse --short HEAD)"
+if [ "$mode" = files ]; then
+  echo "(files only: nothing was installed)"
+  echo "DONE ($log)"
+  exit 0
+fi
 echo "== install.sh (sudo asks for your password)"
 bash "$root/containment/install.sh"
 echo "DONE ($log)"

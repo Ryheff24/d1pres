@@ -41,7 +41,7 @@ func main() {
 		prove()
 	}
 	if len(arguments) == 0 || arguments[0] == proveFlag {
-		fmt.Fprintln(os.Stderr, "usage: d1-nonet CMD [ARGS...]\n  runs CMD with no network: no sockets, no socket options, writes only to temporary space and runs/")
+		fmt.Fprintln(os.Stderr, "usage: d1-nonet CMD [ARGS...]\n  runs CMD with no network: no sockets, no socket options, writes only to temporary space and runs/,\n  and no reading of the account's stored keys and sign-ins")
 		os.Exit(64)
 	}
 	launch(arguments)
@@ -145,6 +145,7 @@ func prove() {
 	failures = append(failures, gate.NoNetwork()...)
 	failures = append(failures, gate.NoSocketOptions()...)
 	failures = append(failures, gate.Writes(protected, "/private/tmp")...)
+	failures = append(failures, gate.Unreadable([]string{filepath.Join(home, gate.HiddenPlace)})...)
 	failures = append(failures, gate.Execs([]string{"/usr/bin/open", "/usr/bin/osascript"})...)
 	if len(failures) > 0 {
 		fmt.Fprintln(os.Stderr, gate.OneLine(strings.Join(failures, ", ")))

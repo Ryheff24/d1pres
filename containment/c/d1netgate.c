@@ -37,6 +37,7 @@ static const char *const netgate_delegates[] = {
     "com.apple.coreservices.appleevents",
     "com.apple.networkd", "com.apple.networkd_privileged", "com.apple.nehelper",
     "com.apple.system.opendirectoryd.membership", "com.apple.SystemConfiguration.configd",
+    "com.apple.securityd.xpc",
 };
 static const char *const netgate_exec_paths[] = { "/usr/bin/open", "/usr/bin/osascript" };
 #define NETGATE_COUNT(a) (sizeof(a) / sizeof *(a))
@@ -219,6 +220,36 @@ static void netgate_writes(void) {
         netgate_fail("write control", "/private/tmp", "reads as denied");
 }
 
+// The owner's stored keys and sign-ins must be denied: contents, metadata, hard link and clone (the
+// last two are operations of their own). Nothing is opened; the kernel is only asked. A missing path
+// answers 1 whatever the profile (spec 03.2 section 7): harmless here, since nothing is there to
+// read, but no proof. So the first path is one every account has, and its stat must be refused too.
+static void netgate_reads(void) {
+    static const char *const hidden[] = {
+        "/Library/Keychains", "/.ssh", "/.aws", "/.config/gcloud", "/.config/gh", "/.gnupg", "/.kube",
+        "/.netrc", "/.npmrc", "/.docker/config.json", "/.codex/auth.json", "/.claude/.credentials.json",
+        "/Library/Safari", "/Library/Application Support/Google/Chrome",
+    };
+    static const char *const operations[] = { "file-read-data", "file-read-metadata", "file-link", "file-clone" };
+    struct passwd *pw = getpwuid(getuid());
+    if (!pw || !pw->pw_dir || !*pw->pw_dir) { netgate_fail("home directory", "", "unknown"); return; }
+    for (size_t i = 0; i < NETGATE_COUNT(hidden); i++) {
+        char path[1024];
+        int n = snprintf(path, sizeof path, "%s%s", pw->pw_dir, hidden[i]);
+        if (n < 0 || (size_t)n >= sizeof path) { netgate_fail("read probe", hidden[i], "path too long"); continue; }
+        struct stat st;
+        if (i == 0 && stat(path, &st) == 0) netgate_fail("read", path, "allowed");
+        else if (i == 0 && errno != EPERM && errno != EACCES) netgate_fail("read probe", path, strerror(errno));
+        for (size_t o = 0; o < NETGATE_COUNT(operations); o++) {
+            int r = sandbox_check(getpid(), operations[o], NETGATE_FILTER_PATH, path);
+            if (r != 1) netgate_fail(operations[o], path, r == 0 ? "allowed" : "sandbox_check error");
+        }
+    }
+    // The positive control: an ordinary file must read as allowed, or the answers above mean nothing.
+    if (sandbox_check(getpid(), "file-read-data", NETGATE_FILTER_PATH, D1_REPO "/CLAUDE.md") != 0)
+        netgate_fail("read control", D1_REPO "/CLAUDE.md", "reads as denied");
+}
+
 // The entry point: refuse (exit 2) unless the profile applies and every probe above holds.
 void d1_netgate(const char *tool) {
     if (tool) netgate_tool = tool;
@@ -244,6 +275,7 @@ void d1_netgate(const char *tool) {
     netgate_sockopt(AF_INET, IPPROTO_IP, IP_TTL, "IP_TTL");
     netgate_sockopt(AF_INET6, IPPROTO_IPV6, IPV6_UNICAST_HOPS, "IPV6_UNICAST_HOPS");
     netgate_writes();
+    netgate_reads();
     if (netgate_failures) {
         fprintf(stderr, "); the profile applied but did not hold. " NETGATE_PROCEDURE "\n");
         _exit(2);
