@@ -24,6 +24,8 @@ import (
 // They need the built programs, so they run at the install only: `d1 containment pr` skips every
 // test whose name starts with TestCGate. Every argument used here only prints help, or an error that
 // says how to use the program: nothing starts the game, a window or a server, or reads game media.
+// TestHeldProgram makes the checks of TestCGateBuiltBare on a system program, so it runs at the pull
+// request too: on 2026-12-23 a mistake in those checks themselves was first seen by the install.
 
 // harmlessArguments are what each program is started with, and each makes it print its usage.
 // d1-recomp's own subcommands are asked for with "help run", never "run --help": with a subcommand
@@ -156,27 +158,14 @@ func TestCGateBuiltSocket(t *testing.T) {
 
 // TestCGateBuiltBare: a game program started with no launcher contains itself before it does
 // anything else, also from a copy in another folder and through a link. The program is held at the
-// first thing it prints (heldProgram), and meanwhile the kernel is asked about that process: every
-// operation on every hidden place and a write to the repository are denied, a read of an ordinary
-// file and a write to temporary space are allowed. Then it is let go and must finish normally.
-// The control: about a program without the gate (sleep), the same questions are answered "allowed".
+// first thing it prints (heldProgram), and meanwhile the kernel is asked about that process
+// (requireContained). The control: about a program without the gate the same questions are answered
+// "allowed" (requireOpenWithoutGate).
 func TestCGateBuiltBare(t *testing.T) {
 	requireSeatbelt(t)
 	asking := buildAsk(t)
 	_, home := madeUpHome(t)
-	hidden := below(home, hiddenPlaces)
-	ordinary := below(home, openPlaces)
-
-	sleep := exec.Command("/bin/sleep", "20")
-	bound(sleep)
-	err := sleep.Start()
-	if err != nil {
-		t.Fatal(err)
-	}
-	answer := ask(t, asking, "", sleep.Process.Pid, everyOperation(), hidden)
-	endGroup(sleep)
-	sleep.Wait()
-	requireAnswers(t, "control: a program without the gate", answer, everyOperation(), hidden, "allowed")
+	requireOpenWithoutGate(t, asking, home)
 
 	elsewhere := t.TempDir()
 	for _, program := range builtPrograms(t) {
@@ -193,23 +182,65 @@ func TestCGateBuiltBare(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, path := range []string{program, copied, linked} {
-			label := path + " started bare"
-			held := holdProgram(t, path, "--help")
-			if !held.becomesContained(t, asking, hidden[0]) {
-				t.Errorf("%s: 10 s later the kernel still allowed it to read a hidden place", label)
-			}
-			answer := ask(t, asking, "", held.pid(), everyOperation(), hidden)
-			requireAnswers(t, label+", a hidden place", answer, everyOperation(), hidden, "denied")
-			answer = ask(t, asking, "", held.pid(), readOperations, ordinary)
-			requireAnswers(t, label+", an ordinary file", answer, readOperations, ordinary, "allowed")
-			write, repository, temporary := []string{"file-write-data"}, []string{repositoryRoot + "/CLAUDE.md"}, []string{"/private/tmp"}
-			answer = ask(t, asking, "", held.pid(), write, slices.Concat(repository, temporary))
-			requireAnswers(t, label+", the repository", answer, write, repository, "denied")
-			requireAnswers(t, label+", temporary space", answer, write, temporary, "allowed")
-			output, status, err := held.letGo()
-			requireRan(t, label, output, status, err)
+			requireContained(t, path+" started bare", asking, home, holdProgram(t, path, "--help"))
 		}
 	}
+}
+
+// TestHeldProgram makes the checks of TestCGateBuiltBare, control included, on a program every Mac
+// has: echo, put under the game policy by sandbox-exec instead of by the gate. It says nothing about
+// the game programs. It shows, before a merge, that the checks themselves work.
+func TestHeldProgram(t *testing.T) {
+	requireSeatbelt(t)
+	asking := buildAsk(t)
+	_, home := madeUpHome(t)
+	requireOpenWithoutGate(t, asking, home)
+
+	whole := gate.Normalize(GameProfile, repositoryRoot)
+	held := holdProgram(t, "/usr/bin/sandbox-exec", "-p", whole, "--", "/bin/echo", "Usage: none")
+	requireContained(t, "echo under the game policy", asking, home, held)
+}
+
+// requireOpenWithoutGate is the control: about a program under no policy (sleep), the kernel answers
+// "allowed" to every operation on every hidden place, so a "denied" elsewhere comes from a policy.
+func requireOpenWithoutGate(t *testing.T, asking string, home string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	sleep := exec.CommandContext(ctx, "/bin/sleep", "20")
+	bound(sleep)
+	err := sleep.Start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Deferred, because ask ends the test when the asking program fails.
+	defer sleep.Wait()
+	defer endGroup(sleep)
+	hidden := below(home, hiddenPlaces)
+	answer := ask(t, asking, "", sleep.Process.Pid, everyOperation(), hidden)
+	requireAnswers(t, "control: a program without the gate", answer, everyOperation(), hidden, "allowed")
+}
+
+// requireContained asks the kernel about a held program: every operation on every hidden place and a
+// write to the repository are denied, a read of an ordinary file and a write to temporary space are
+// allowed. Then the program is let go and must finish normally.
+func requireContained(t *testing.T, label string, asking string, home string, held *heldProgram) {
+	t.Helper()
+	hidden, ordinary := below(home, hiddenPlaces), below(home, openPlaces)
+	if !held.becomesContained(t, asking, hidden[0]) {
+		t.Errorf("%s: 10 s later the kernel still allowed it to read a hidden place", label)
+	}
+	answer := ask(t, asking, "", held.pid(), everyOperation(), hidden)
+	requireAnswers(t, label+", a hidden place", answer, everyOperation(), hidden, "denied")
+	answer = ask(t, asking, "", held.pid(), readOperations, ordinary)
+	requireAnswers(t, label+", an ordinary file", answer, readOperations, ordinary, "allowed")
+	// containment/ is there in d1remote and in d1preservation: a missing path is always "denied".
+	write, repository, temporary := []string{"file-write-data"}, []string{repositoryRoot + "/containment"}, []string{"/private/tmp"}
+	answer = ask(t, asking, "", held.pid(), write, slices.Concat(repository, temporary))
+	requireAnswers(t, label+", the repository", answer, write, repository, "denied")
+	requireAnswers(t, label+", temporary space", answer, write, temporary, "allowed")
+	output, status, err := held.letGo()
+	requireRan(t, label, output, status, err)
 }
 
 // heldProgram is a program whose standard output is a pipe that is already full, so it stops at the
