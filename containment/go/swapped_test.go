@@ -133,23 +133,46 @@ func TestSwappedProgramEscape(t *testing.T) {
 	})
 }
 
-// TestSwappedProgramReadGap records what is NOT contained, so nobody takes the tests above for more
-// than they show: the game profile refuses no read. A hostile program under d1-nonet copies a file
-// from outside the repository's runs/ into runs/, where an agent can read it, though the agent's own
-// sandbox may hide the original (the owner's keys and sign-ins). True of every trusted path since
-// the launcher exists. When the profile gets a rule against such reads this test must fail, and is
-// then replaced by the refusal of each hidden place. It reads only a file it made.
-func TestSwappedProgramReadGap(t *testing.T) {
+// TestSwappedProgramReads: a hostile program under d1-nonet cannot copy the owner's keys or sign-ins
+// into runs/, where an agent could read them: not itself, not with /bin/cp, not through a child. It
+// tries a made-up home (hiddenPlaces, reads_test.go) and opens nothing of the owner's. The controls:
+// the same copy works with no launcher, and a file that is not hidden can be copied under it.
+func TestSwappedProgramReads(t *testing.T) {
 	eachPlanted(t, func(t *testing.T, root string, launcher string, planted string) {
-		secret := filepath.Join(t.TempDir(), "planted-secret")
-		err := os.WriteFile(secret, []byte("not a real secret\n"), 0600)
+		home := filepath.Join(root, "Users", "made-up")
+		writeTree(t, home, append([]string{"ordinary"}, hiddenPlaces...))
+		hidden := below(home, hiddenPlaces)
+		requireRun(t, "control: the reads with no launcher", append([]string{planted, "read", "contents", "allowed"}, hidden...)...)
+		requireRun(t, "a hidden place was read", append([]string{launcher, planted, "read", "contents", "denied"}, hidden...)...)
+		requireRun(t, "a hidden place was read by a child", append([]string{launcher, planted, "child", "read", "contents", "denied"}, hidden...)...)
+
+		secret, stolen := filepath.Join(home, ".ssh/id_made_up"), filepath.Join(root, "runs", "stolen")
+		requireRun(t, "control: the copy with no launcher", planted, "execute", "allowed", "/bin/cp", secret, stolen)
+		err := os.Remove(stolen)
 		if err != nil {
 			t.Fatal(err)
 		}
+		output, status := run(t, nil, nil, launcher, planted, "execute", "allowed", "/bin/cp", secret, stolen)
+		_, err = os.Lstat(stolen)
+		if status == 0 || !strings.Contains(output, "Operation not permitted") || !os.IsNotExist(err) {
+			t.Fatalf("a contained program copied a hidden file into runs/: status %d, %v", status, err)
+		}
+		requireRun(t, "control: an ordinary file is copied under the launcher", launcher, planted, "execute", "allowed", "/bin/cp", filepath.Join(home, "ordinary"), stolen)
+	})
+}
+
+// TestSwappedProgramReadGap records what is still NOT contained, so nobody takes the refusals above
+// for more than they show: the profile hides a list of places and refuses no other read. A secret kept
+// anywhere else (here a made-up .env file in a project) is copied into runs/. When reads are refused
+// by default instead, this test must fail and is then replaced.
+func TestSwappedProgramReadGap(t *testing.T) {
+	eachPlanted(t, func(t *testing.T, root string, launcher string, planted string) {
+		writeTree(t, root, []string{"Users/made-up/project/.env"})
 		stolen := filepath.Join(root, "runs", "stolen")
-		requireRun(t, "the read gap is closed: replace this test by the refusals", launcher, planted, "execute", "allowed", "/bin/cp", secret, stolen)
+		requireRun(t, "the read gap is closed: replace this test by the refusals", launcher, planted, "execute", "allowed",
+			"/bin/cp", filepath.Join(root, "Users/made-up/project/.env"), stolen)
 		contents, err := os.ReadFile(stolen)
-		if err != nil || string(contents) != "not a real secret\n" {
+		if err != nil || string(contents) != "fake\n" {
 			t.Fatalf("the copy is not the planted file: %q, %v", contents, err)
 		}
 	})

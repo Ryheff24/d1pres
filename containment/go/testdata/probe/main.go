@@ -46,6 +46,10 @@ func main() {
 		err = bindProbe(arguments[1], arguments[2])
 	case "rename":
 		err = renameProbe(arguments[1], arguments[2], arguments[3])
+	case "read":
+		err = readProbe(arguments[1], arguments[2], arguments[3:])
+	case "duplicate":
+		err = duplicateProbe(arguments[1], arguments[2], arguments[3], arguments[4])
 	default:
 		err = fmt.Errorf("unknown test operation %q", arguments[0])
 	}

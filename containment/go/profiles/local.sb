@@ -78,6 +78,25 @@
 (deny file-write* (repo-tree "/containment/c") (repo-tree "/containment/go")) ; the gate, the launchers, the hook and their controls
 (deny file-write* (regex #"\.sb$")) ; no profile can be rewritten, even in temporary space
 (deny file-write* (regex #"^/private/tmp/claude")) ; nor the agent's session state, which it reads back
+; The owner's stored keys and sign-ins (owner, 2026-12-23). The hook lets d1-localonly start any
+; program that is not game code or a test, /bin/cp included, so without these lines the same copy
+; into the repository would work here. The same lines as in game.sb, which says why they are written
+; this way (TestHiddenPlacesAgree); no server reads one of these places.
+(deny file* file-write* (regex #"/Users/[^/]+/\.ssh(/|$)")) ; SSH keys
+(deny file* file-write* (regex #"/Users/[^/]+/\.(aws|azure|config/gcloud)(/|$)")) ; Amazon, Microsoft and Google cloud sign-ins
+(deny file* file-write* (regex #"/Users/[^/]+/\.(okta(/|$)|vault-token)")) ; Okta and Vault tokens
+(deny file* file-write* (regex #"/Users/[^/]+/\.(terraform\.d(/|$)|terraformrc)")) ; Terraform tokens
+(deny file* file-write* (regex #"/Users/[^/]+/\.gnupg(/|$)")) ; GnuPG private keys
+(deny file* file-write* (regex #"/Users/[^/]+/\.config/gh(/|$)")) ; GitHub's command line sign-in
+(deny file* file-write* (regex #"/Users/[^/]+/\.(netrc|npmrc)")) ; passwords for web hosts, the npm token
+(deny file* file-write* (regex #"/Users/[^/]+/\.(docker/config\.json|kube(/|$))")) ; container registry and cluster sign-ins
+(deny file* file-write* (regex #"/Users/[^/]+/\.(codex/auth|claude/\.credentials|claude/\.device-keys)\.json")) ; Codex and Claude sign-ins, .sealed and copies beside them included
+(deny file* file-write* (regex #"/Users/[^/]+/Library/Keychains(/|$)")) ; the login keychain's file; /Library/Keychains, which trust checks read, stays readable
+(deny file* file-write* (regex #"/Users/[^/]+/Library/(Safari|Cookies|Containers/com\.apple\.Safari)(/|$)")) ; Safari's cookies and sign-ins
+(deny file* file-write* (regex #"/Users/[^/]+/Library/Application Support/(Google/Chrome|Microsoft Edge|BraveSoftware)")) ; Chrome, Edge and Brave, beta builds included
+(deny file* file-write* (regex #"/Users/[^/]+/Library/Application Support/(Firefox|Arc)(/|$)")) ; Firefox and Arc
+(deny file* file-write* (regex #"/Users/[^/]+/(\.config/op(/|$)|Library/(Group Containers|Containers|Application Support)/[^/]*(1[Pp]assword|agilebits|onepassword))")) ; 1Password's data and its command line's
+(deny mach-lookup (global-name "com.apple.securityd.xpc")) ; the newer keychain, which a daemon reads for its caller
 ; Not in this profile, and why: a literal 127.0.0.1 (Seatbelt refuses it: "host must be * or
 ; localhost"), so a bind to 0.0.0.0 or the LAN address is allowed and reachable from the LAN (the
 ; macOS firewall is the control); the delegate list is incomplete by nature; Mach denies are not

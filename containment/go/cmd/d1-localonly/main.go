@@ -127,6 +127,7 @@ func prove() {
 		failures = append(failures, gate.LoopbackOpen(listedPort)...)
 		failures = append(failures, gate.LocalSocketOptions()...)
 		failures = append(failures, gate.Writes(deniedWrites(home), filepath.Join(repositoryRoot, "runs"))...)
+		failures = append(failures, gate.Unreadable([]string{filepath.Join(home, gate.HiddenPlace)})...)
 		failures = append(failures, gate.Execs([]string{"/usr/bin/open", "/usr/bin/osascript"})...)
 	}
 	if len(failures) > 0 {
