@@ -73,11 +73,17 @@ var openPlaces = []string{
 // every hidden and every open place. It returns the root and the home.
 func madeUpHome(t *testing.T) (string, string) {
 	t.Helper()
+	return homeAt(t, "Users/made-up")
+}
+
+// homeAt is madeUpHome with the home at a place of the caller's choice below the root.
+func homeAt(t *testing.T, place string) (string, string) {
+	t.Helper()
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	home := filepath.Join(root, "Users", "made-up")
+	home := filepath.Join(root, place)
 	writeTree(t, root, []string{"runs/.keep"})
 	writeTree(t, home, append(slices.Clone(hiddenPlaces), openPlaces...))
 	return root, home
@@ -92,8 +98,34 @@ func below(directory string, places []string) []string {
 	return paths
 }
 
+// hidingWords are the operations every hiding line names. file* alone is not every file operation:
+// game.sb says which it leaves out, and TestHiddenAsksNames shows what each word is there for.
+var hidingWords = []string{"file*", "file-write*", "file-link", "file-clone", "file-map-executable", "file-test-existence"}
+
 // isHidingRule matches the profile lines that hide a place.
-var isHidingRule = prefixed("(deny file* file-write* ")
+var isHidingRule = prefixed("(deny " + strings.Join(hidingWords, " ") + " ")
+
+// hidingPatterns are the patterns of a profile's hiding lines, in order. A line that hides a place
+// in any other form, one operation missing for instance, fails the test.
+func hidingPatterns(t *testing.T, profile string) []*regexp.Regexp {
+	t.Helper()
+	form := regexp.MustCompile(`^` + regexp.QuoteMeta("(deny "+strings.Join(hidingWords, " ")) + ` \(regex #"([^"]+)"\)\) ; .+$`)
+	var patterns []*regexp.Regexp
+	for _, line := range strings.Split(profile, "\n") {
+		if !strings.HasPrefix(line, "(deny file* ") {
+			continue
+		}
+		parts := form.FindStringSubmatch(line)
+		if parts == nil {
+			t.Fatalf("a hiding line must name %q, hold one regex and give its reason: %s", hidingWords, line)
+		}
+		patterns = append(patterns, regexp.MustCompile(parts[1]))
+	}
+	if len(patterns) == 0 {
+		t.Fatal("the profile has no hiding line")
+	}
+	return patterns
+}
 
 // readPolicies are the two profiles that hide the places, and how a launcher normalizes each.
 func readPolicies() map[string]func(t *testing.T, root string, change func(string) string) string {
@@ -240,8 +272,10 @@ func TestReadSabotage(t *testing.T) {
 }
 
 // TestCGateReads: with the hiding rules removed (the C gate built with and run under that same
-// text), its read probes must name the account's keychain folder, and their positive control (an
-// ordinary file reads as allowed) must stay quiet. TestCGateWrites shows the whole policy passes.
+// text), its read probes must name the account's keychain folder for every operation they ask about,
+// hard link and clone included, and their positive control (an ordinary file reads as allowed) must
+// stay quiet. TestCGateWrites shows the whole policy passes. Only the kernel is asked; the folder is
+// not opened.
 func TestCGateReads(t *testing.T) {
 	requireSeatbelt(t)
 	home, err := gate.Home()
@@ -252,16 +286,20 @@ func TestCGateReads(t *testing.T) {
 	helper := buildCGate(t, readable)
 	output, status := run(t, nil, nil, "/usr/bin/sandbox-exec", "-p", readable, "--", helper)
 	place := filepath.Join(home, gate.HiddenPlace)
-	for _, named := range []string{" read " + place + ": allowed", "file-read-data " + place + ": allowed", "file-read-metadata " + place + ": allowed"} {
-		if status != 2 || !strings.Contains(output, named) || strings.Contains(output, "read control") {
-			t.Fatalf("the C gate did not refuse naming %q with its read control quiet: status %d", named, status)
+	if status != 2 || strings.Contains(output, "read control") {
+		t.Errorf("the C gate did not refuse with its read control quiet: status %d", status)
+	}
+	for _, operation := range []string{"read", "file-read-data", "file-read-metadata", "file-link", "file-clone"} {
+		named := " " + operation + " " + place + ": allowed"
+		if !strings.Contains(output, named) {
+			t.Errorf("the C gate's refusal does not name %q", named)
 		}
 	}
 }
 
-// TestHiddenPlacesAgree: game.sb and local.sb hide the same places with the same lines, every
-// hidden place is matched by a rule, no open one is, and every rule is needed by some place. Pure
-// parsing: it runs where no profile can be applied.
+// TestHiddenPlacesAgree: game.sb and local.sb hide the same places with the same lines, every line
+// names every operation in hidingWords, every hidden place is matched by a rule, no open one is, and
+// every rule is needed by some place. Pure parsing: it runs where no profile can be applied.
 func TestHiddenPlacesAgree(t *testing.T) {
 	isKeychainService := containing(`"com.apple.securityd.xpc"`)
 	var rules [][]string
@@ -277,17 +315,9 @@ func TestHiddenPlacesAgree(t *testing.T) {
 	if len(rules[0]) == 0 || !slices.Equal(rules[0], rules[1]) {
 		t.Fatalf("the two profiles hide different places:\ngame.sb:\n%s\nlocal.sb:\n%s", strings.Join(rules[0], "\n"), strings.Join(rules[1], "\n"))
 	}
-	form := regexp.MustCompile(`^\(deny file\* file-write\* \(regex #"([^"]+)"\)\) ; .+$`)
-	var patterns []*regexp.Regexp
-	for _, line := range rules[0] {
-		if !isHidingRule(line) {
-			continue
-		}
-		parts := form.FindStringSubmatch(line)
-		if parts == nil {
-			t.Fatalf("not one regex rule with its reason: %s", line)
-		}
-		patterns = append(patterns, regexp.MustCompile(parts[1]))
+	patterns := hidingPatterns(t, GameProfile)
+	if others := hidingPatterns(t, LocalProfile); len(others) != len(patterns) {
+		t.Fatalf("game.sb has %d hiding lines, local.sb %d", len(patterns), len(others))
 	}
 	used := make([]bool, len(patterns))
 	hides := func(path string) bool {

@@ -84,17 +84,51 @@ a swapped program under `d1-nonet` could read `~/.ssh` and copy it into `runs/`
   game programs, which must stack under the launcher's, so a value that differs by account would be
   one more thing to keep equal in Go, C and Rust. The pattern is not tied to the start of the path, so
   it covers `/System/Volumes/Data/Users`, a backup disk, and the tests' made-up home.
-- **`file*`, not `file-read*`.** Metadata tells which keys exist, and `file-link` and `file-clone` are
-  operations of their own in Apple's profiles. What the kernel asks of a hard link or a clone was not
-  in our record before `TestHiddenReadAliases`, which logs it.
-- **`file-write*` is named beside it.** The first run of the controls (2026-12-23) showed that with
-  `file*` alone a hidden folder inside the repository could still be renamed under `local.sb`, which
-  allows `file-write*` there. No real home lies in the repository, so no key was open to it. The rule
-  for the narrower operation seems to be asked first (inferred); Apple's profiles name both.
+- **Six operations named, because `file*` is not all of them.** This record and `game.sb` first said
+  that `file*` is every file operation. That was wrong, and the first install stopped on it: the C
+  gate asked the kernel about a hard link and a clone of each place and was told "allowed". Measured
+  the same day, by compiling rules with this Mac's own compiler and reading the result (nothing was
+  applied): `file*` covers reading, search, ioctl, mknod, revoke, mounts, chroot and handing out an
+  extension; it does not cover `file-link`, `file-clone`, `file-map-executable`,
+  `file-test-existence`, `file-lock`, `file-graft` and `file-ungraft`, and `default` covers none of
+  these seven either. The first four are now named; Apple's own profiles use each with a path. The
+  last three are not: no profile of Apple's uses them, a lock needs the file open, and the graft
+  pair is about disk images.
+- **`file-write*` is named beside `file*`.** As soon as any line of a profile names `file-write*`,
+  only such lines decide a write (measured the same way), and both profiles have them. The controls
+  had shown it first: with `file*` alone a hidden folder inside the repository could be renamed under
+  `local.sb`. No real home lies in the repository, so no key was open to it.
+- **`file-test-existence` guards the rest.** The first run of the wider checks (15:28 that day) took
+  one name at a time out of the lines and found nothing open: while that one operation is denied on a
+  place, the kernel refuses every other there, named or not. So each other name is a second guard, and
+  the controls take it out together with `file-test-existence` to show what it covers.
+- **The real links were refused all the same.** `TestHiddenReadAliases` had passed: under both
+  profiles no hard link and no clone of a hidden file was made. What stopped them, the refused reads
+  or the refused writes of the file, is not measured.
 - **`com.apple.SecurityServer` stays reachable.** Apple's profile for WebKit's GPU process allows it.
   The keychain file it would decrypt is refused to the caller (inferred, not measured).
 - **`local.sb` has the same lines.** The hook lets `d1-localonly` start any program that is not game
   code or a test. `orkey.sb` does not: `d1-orkey` exists to read one keychain item.
+
+The same day, after that install: "add more extensive and intricate safety checks as well", and
+"also containment game running containment stuff as well like the tests to make sure game code is
+contained". What was added, and why:
+
+- **The kernel's answers, before a merge** (`asks_test.go`, `testdata/ask/ask.c`). The mistake above
+  was seen only by the C gate, at the install. Now `d1 containment pr` asks about every file
+  operation on every hidden place, and breaks each hiding line and each name on purpose: exactly
+  what that line or name is there for must open.
+- **Real attacks** (`attacks_test.go`, `testdata/probe/attack.go`): thirty ways to reach or change a
+  hidden file, and nine of the system's copying tools. The made-up home stands in `runs/`, where every
+  write is allowed, so only the hiding lines can be what refuses. Each attack is first shown to work.
+- **The game programs themselves** (`cgatebuilt_test.go`, at the install only, since they must be
+  built): started bare, from a copy, through a link, under other policies, with a socket, and under
+  the game policy without each of its lines. A bare start from a terminal is contained, not refused:
+  the gate applies the policy to its own process first. Three lines can be removed without the gate
+  noticing, because the compiled policy stays the same (measured): `(deny job-creation)`, which every
+  sandbox has anyway, and the two for the resolver's socket, which `(deny network*)` covers.
+- **Test programs were covered already** by the test gate (`agent-containment.md`, Tests): it contains
+  every Rust and Go test program before it starts, and `install.sh` checks that on a small C program.
 
 ## 2026-10-25 and 2026-10-27 — elevated models
 

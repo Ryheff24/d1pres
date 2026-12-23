@@ -50,6 +50,10 @@ func main() {
 		err = readProbe(arguments[1], arguments[2], arguments[3:])
 	case "duplicate":
 		err = duplicateProbe(arguments[1], arguments[2], arguments[3], arguments[4])
+	case "attack-names":
+		err = attackNamesProbe()
+	case "attacks":
+		err = attacksProbe(arguments[1], arguments[2], arguments[3:])
 	default:
 		err = fmt.Errorf("unknown test operation %q", arguments[0])
 	}

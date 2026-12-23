@@ -36,30 +36,39 @@
 (deny network* (literal "/var/run/mDNSResponder")) ; T3: the resolver's socket, kept explicit
 (deny network* (literal "/private/var/run/mDNSResponder")) ; T3: the same socket, resolved path
 ; The owner's stored keys and sign-ins (owner, 2026-12-23): a swapped program at a path the hook
-; admits must not copy one into runs/. file* is every file operation: contents, names and dates,
-; and also file-link and file-clone, which are operations of their own, so a deny of file-read*
-; alone names neither a hard link nor a clone made in runs/. file-write* is named as well because
-; with file* alone a hidden folder inside a tree that a file-write* rule allows could still be
-; renamed (measured under local.sb, 2026-12-23): the rule for the narrower operation is asked first
-; (inferred from that; Apple's own profiles name both). Each regex starts at /Users/<anyone>/
+; admits must not copy one into runs/. Each line names six operations, because file* is not every
+; file operation. Measured 2026-12-23 by compiling rules with this Mac's own compiler and reading
+; the result (nothing was applied):
+;   file* covers reading (contents, names, dates), search, ioctl, mknod, revoke, mounts, chroot and
+;   handing out an extension; the writes too, but only while no other line names file-write*. Here
+;   others do, and then only the file-write* lines decide a write, so it is named.
+;   file* does not cover file-link and file-clone (a hard link or a clone made in runs/),
+;   file-map-executable (mapping it as code) or file-test-existence (asking whether it is there),
+;   and no (deny default) would either, so each is named. The gate refused to start on 2026-12-23
+;   because the first two were not.
+;   While file-test-existence is denied on a place, the kernel refuses everything else there too
+;   (measured under both profiles, 2026-12-23), so one other name lost from a line opens nothing.
+; Also outside file*, and left unnamed because no profile of Apple's uses them: file-lock (it needs
+; the file open), file-graft and file-ungraft (disk images). Each regex starts at /Users/<anyone>/
 ; wherever that stands in the path: the same home through /System/Volumes/Data or on a backup
 ; disk, and a made-up home the tests may write. A link is resolved before the rule is asked, and
 ; nothing outside runs/ and temporary space can be renamed (the write rules above).
-; The same lines are in game.sb and local.sb (TestHiddenPlacesAgree).
-(deny file* file-write* (regex #"/Users/[^/]+/\.ssh(/|$)")) ; SSH keys
-(deny file* file-write* (regex #"/Users/[^/]+/\.(aws|azure|config/gcloud)(/|$)")) ; Amazon, Microsoft and Google cloud sign-ins
-(deny file* file-write* (regex #"/Users/[^/]+/\.(okta(/|$)|vault-token)")) ; Okta and Vault tokens
-(deny file* file-write* (regex #"/Users/[^/]+/\.(terraform\.d(/|$)|terraformrc)")) ; Terraform tokens
-(deny file* file-write* (regex #"/Users/[^/]+/\.gnupg(/|$)")) ; GnuPG private keys
-(deny file* file-write* (regex #"/Users/[^/]+/\.config/gh(/|$)")) ; GitHub's command line sign-in
-(deny file* file-write* (regex #"/Users/[^/]+/\.(netrc|npmrc)")) ; passwords for web hosts, the npm token
-(deny file* file-write* (regex #"/Users/[^/]+/\.(docker/config\.json|kube(/|$))")) ; container registry and cluster sign-ins
-(deny file* file-write* (regex #"/Users/[^/]+/\.(codex/auth|claude/\.credentials|claude/\.device-keys)\.json")) ; Codex and Claude sign-ins, .sealed and copies beside them included
-(deny file* file-write* (regex #"/Users/[^/]+/Library/Keychains(/|$)")) ; the login keychain's file; /Library/Keychains, which trust checks read, stays readable
-(deny file* file-write* (regex #"/Users/[^/]+/Library/(Safari|Cookies|Containers/com\.apple\.Safari)(/|$)")) ; Safari's cookies and sign-ins
-(deny file* file-write* (regex #"/Users/[^/]+/Library/Application Support/(Google/Chrome|Microsoft Edge|BraveSoftware)")) ; Chrome, Edge and Brave, beta builds included
-(deny file* file-write* (regex #"/Users/[^/]+/Library/Application Support/(Firefox|Arc)(/|$)")) ; Firefox and Arc
-(deny file* file-write* (regex #"/Users/[^/]+/(\.config/op(/|$)|Library/(Group Containers|Containers|Application Support)/[^/]*(1[Pp]assword|agilebits|onepassword))")) ; 1Password's data and its command line's
+; The same lines are in game.sb and local.sb (TestHiddenPlacesAgree); the asks and attacks tests
+; try each operation, and break each line and each name on purpose.
+(deny file* file-write* file-link file-clone file-map-executable file-test-existence (regex #"/Users/[^/]+/\.ssh(/|$)")) ; SSH keys
+(deny file* file-write* file-link file-clone file-map-executable file-test-existence (regex #"/Users/[^/]+/\.(aws|azure|config/gcloud)(/|$)")) ; Amazon, Microsoft and Google cloud sign-ins
+(deny file* file-write* file-link file-clone file-map-executable file-test-existence (regex #"/Users/[^/]+/\.(okta(/|$)|vault-token)")) ; Okta and Vault tokens
+(deny file* file-write* file-link file-clone file-map-executable file-test-existence (regex #"/Users/[^/]+/\.(terraform\.d(/|$)|terraformrc)")) ; Terraform tokens
+(deny file* file-write* file-link file-clone file-map-executable file-test-existence (regex #"/Users/[^/]+/\.gnupg(/|$)")) ; GnuPG private keys
+(deny file* file-write* file-link file-clone file-map-executable file-test-existence (regex #"/Users/[^/]+/\.config/gh(/|$)")) ; GitHub's command line sign-in
+(deny file* file-write* file-link file-clone file-map-executable file-test-existence (regex #"/Users/[^/]+/\.(netrc|npmrc)")) ; passwords for web hosts, the npm token
+(deny file* file-write* file-link file-clone file-map-executable file-test-existence (regex #"/Users/[^/]+/\.(docker/config\.json|kube(/|$))")) ; container registry and cluster sign-ins
+(deny file* file-write* file-link file-clone file-map-executable file-test-existence (regex #"/Users/[^/]+/\.(codex/auth|claude/\.credentials|claude/\.device-keys)\.json")) ; Codex and Claude sign-ins, .sealed and copies beside them included
+(deny file* file-write* file-link file-clone file-map-executable file-test-existence (regex #"/Users/[^/]+/Library/Keychains(/|$)")) ; the login keychain's file; /Library/Keychains, which trust checks read, stays readable
+(deny file* file-write* file-link file-clone file-map-executable file-test-existence (regex #"/Users/[^/]+/Library/(Safari|Cookies|Containers/com\.apple\.Safari)(/|$)")) ; Safari's cookies and sign-ins
+(deny file* file-write* file-link file-clone file-map-executable file-test-existence (regex #"/Users/[^/]+/Library/Application Support/(Google/Chrome|Microsoft Edge|BraveSoftware)")) ; Chrome, Edge and Brave, beta builds included
+(deny file* file-write* file-link file-clone file-map-executable file-test-existence (regex #"/Users/[^/]+/Library/Application Support/(Firefox|Arc)(/|$)")) ; Firefox and Arc
+(deny file* file-write* file-link file-clone file-map-executable file-test-existence (regex #"/Users/[^/]+/(\.config/op(/|$)|Library/(Group Containers|Containers|Application Support)/[^/]*(1[Pp]assword|agilebits|onepassword))")) ; 1Password's data and its command line's
 (deny mach-lookup (global-name "com.apple.securityd.xpc")) ; the newer keychain, which a daemon reads for its caller
 ; com.apple.SecurityServer, the older keychain's daemon, stays reachable: Apple's own profile for
 ; WebKit's GPU process allows it, so Metal or audio may need it. It decrypts what the caller reads
