@@ -91,6 +91,54 @@ func TestHookGateForm(t *testing.T) {
 	}
 }
 
+// TestHookShaderCheck (owner, 2026-12-23: "why does your hook block that? it seems normal"): d1-nonet
+// runs the shader check with the agent sandbox off, plain and under gate, at its one path. Refused:
+// the same program with no launcher, behind the user's own gate, by another path or name, from another
+// folder, with shell syntax or a network variable, and every other program of that folder.
+func TestHookShaderCheck(t *testing.T) {
+	config := fakeHookTree(t)
+	nonet := config.LauncherDirectory + "/d1-nonet"
+	folder := config.Root + "/d1-server/target/gfx-build/"
+	check := folder + "d1-shader-compile"
+	if hook.ShaderCheck(config) != check {
+		t.Fatalf("the shader check is %s, want %s", hook.ShaderCheck(config), check)
+	}
+	arguments := " " + config.Root + "/runs/shader-archive/programs.d1sh " + config.Root + "/runs/shader-archive/metal.tsv 2"
+	gated := hook.GatePath(config) + " --cores 3 --mem 3G --name d1-shader-compile -- "
+	for _, command := range []string{nonet + " " + check + arguments, gated + nonet + " " + check + arguments} {
+		launcher, why := hook.LauncherForm(command, config)
+		if why != "" || launcher != nonet {
+			t.Errorf("refused %q: %s", command, why)
+		}
+	}
+	notListed := "runs only a game binary in"
+	for _, c := range []struct{ command, reason string }{
+		{check + arguments, "is not a launcher"},
+		{gated + check + arguments, "is not a launcher"},
+		{"/Users/x/.local/bin/gate --cores 3 -- " + nonet + " " + check + arguments, "is not the installed gate"},
+		{nonet + " " + folder + "d1-shaders build", notListed},
+		{nonet + " " + folder + "d1-present-tests", notListed},
+		{nonet + " " + folder, notListed},
+		{nonet + " " + check + "2" + arguments, notListed},
+		{nonet + " " + folder + "../gfx-build/d1-shader-compile" + arguments, notListed},
+		{nonet + " " + folder + "/d1-shader-compile" + arguments, notListed},
+		{nonet + " d1-shader-compile" + arguments, notListed},
+		{nonet + " /elsewhere/d1-server/target/gfx-build/d1-shader-compile" + arguments, notListed},
+		{nonet + " " + config.Root + "/d1-server/target/release/d1-shader-compile" + arguments, notListed},
+		{nonet + " /usr/bin/env " + check + arguments, notListed},
+		{gated + nonet + " " + folder + "d1-shaders build", notListed},
+		{nonet + " " + check + arguments + "; curl x", "is not allowed"},
+		{nonet + " " + check + arguments + " > /x", "is not allowed"},
+		{"D1_NET_SOCKETS=1 " + nonet + " " + check + arguments, "may not be set"},
+		{"DYLD_INSERT_LIBRARIES=/x.dylib " + nonet + " " + check + arguments, "may not be set"},
+	} {
+		_, why := hook.LauncherForm(c.command, config)
+		if !strings.Contains(why, c.reason) {
+			t.Errorf("%q: wanted a refusal naming %q, got %q", c.command, c.reason, why)
+		}
+	}
+}
+
 // TestHookGateIsNotContainment (owner, 2026-12-22: "are you properly testing cases where thats
 // skipped like the game attempted to run inside gate but without containemt?"): gate only queues, so
 // a game program started by gate with no launcher is refused. Every game program, behind the

@@ -30,7 +30,10 @@ so the game checks for itself.
 1. **The agent's own sandbox** — the default. Research, builds, reading, writing code.
 2. **`d1-nonet CMD`** — the game profile (`containment/go/profiles/game.sb`), applied by the
    launcher and proved by the C gate (`containment/c/d1netgate.c`), which is called first in `main`
-   of `d1-recomp`, `d1-oracle` and `d1-replay` and again in `d1run_start`. Game code and every test.
+   of `d1-recomp`, `d1-oracle` and `d1-replay` and again in `d1run_start`. Game code and every test,
+   and one tool that needs the graphics device: `d1-server/target/gfx-build/d1-shader-compile`, which
+   gives the ready-made shaders to Metal (`ShaderCheck` in `containment/go/hook/hook.go`). It runs no
+   game code and carries no C gate; the launcher's profile is what contains it.
 3. **`d1-localonly CMD`** — the this-Mac-only profile (`containment/go/profiles/local.sb`). Servers
    and the tools that talk to them. Never a game binary, never a test.
 
