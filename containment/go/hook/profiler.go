@@ -22,6 +22,12 @@ import (
 // link, since runs/ is the agent's to write. So no form here writes a file, with one exception:
 // xctrace record, only into a directory no sandboxed command can write (record.go; owner, 2026-12-24).
 // metalperftrace collect and every other output option are left to the owner.
+//
+// The installed gate may stand in front (owner, 2026-12-24: recordings and exports inside gate, like
+// all else), as in front of a launcher (gatePrefix, launchergate.go). It starts the profiler with the
+// words that were checked, but perhaps later: a command can wait in gate's queue. What the hook looked
+// at (the PID is this project's, 40 GiB are free, no other xctrace runs, no link in the way) was so
+// when it was asked, and nothing looks again when the profiler starts.
 
 // profilerPaths are the programs, each only at its own path. xctrace is named directly, not
 // through xcrun, which picks the tool by DEVELOPER_DIR and TOOLCHAINS.
@@ -111,8 +117,10 @@ func profilerName(word string) string {
 
 // RoutesToProfiler reports whether any command segment starts with a profiler, or is xcrun with
 // xctrace anywhere in it, spelled any way: quotes and backslashes aside, and with bash's
-// backslash-newline removed first. ProfilerForm then decides the whole command, for every model,
-// and refuses all but its own forms.
+// backslash-newline removed first. A segment that starts with a gate, any gate, is read from the
+// program that gate runs, past further gates and wrappers (commandWords), so no gated profiler
+// reaches another rule. ProfilerForm then decides the whole command, for every model, and refuses
+// all but its own forms.
 func RoutesToProfiler(code string) bool {
 	code = strings.ReplaceAll(code, "\\\n", "")
 	segments := strings.FieldsFunc(strings.ReplaceAll(code, "$(", ";"), func(character rune) bool {
@@ -122,6 +130,9 @@ func RoutesToProfiler(code string) bool {
 		words := strings.Fields(segment)
 		for len(words) > 0 && isAssignment(words[0]) {
 			words = words[1:]
+		}
+		if len(words) > 0 && filepath.Base(unquoted(words[:1])[0]) == "gate" {
+			words = commandWords(words)
 		}
 		if len(words) == 0 {
 			continue
@@ -136,9 +147,10 @@ func RoutesToProfiler(code string) bool {
 	return false
 }
 
-// ProfilerForm returns "" when command is one of profilerSpecs, alone, on one line, or why not.
-// root is the repository, home the account's home directory.
-func ProfilerForm(command string, root string, home string) string {
+// ProfilerForm returns "" when command is one of profilerSpecs, alone or behind the installed gate
+// (gatePrefix), on one line, or why not. The gate starts the profiler with whatever sandbox the call
+// has, so its install must be root-owned, as the launchers' gate must.
+func ProfilerForm(command string, config Config) string {
 	if strings.ContainsAny(command, "\n\r") {
 		return "a profiler runs as one line: no second line, heredoc or line continuation"
 	}
@@ -146,12 +158,28 @@ func ProfilerForm(command string, root string, home string) string {
 	if why != "" {
 		return why
 	}
+	words, gated, why := gatePrefix(words, config)
+	if why != "" {
+		return why
+	}
+	if why := profilerWords(words, config.Root, config.Home); why != "" {
+		return why
+	}
+	if gated {
+		return RootOwned(GatePath(config))
+	}
+	return ""
+}
+
+// profilerWords returns "" when words are one of profilerSpecs, the program first, or why not. root is
+// the repository, home the account's home directory.
+func profilerWords(words []string, root string, home string) string {
 	if len(words) == 0 {
 		return "no command"
 	}
 	name := filepath.Base(words[0])
 	if path, known := profilerPaths[name]; !known || words[0] != path {
-		return "a profiler runs at its own path: " + strings.Join(pathList(), ", ") + " (a bare name could find a planted program on PATH; xcrun picks xctrace by DEVELOPER_DIR)"
+		return "a profiler runs at its own path: " + strings.Join(pathList(), ", ") + " (a bare name could find a planted program on PATH; xcrun picks xctrace by DEVELOPER_DIR), alone or right behind one installed gate"
 	}
 	rest := words[1:]
 	if name == "log" || name == "metalperftrace" || name == "xctrace" {

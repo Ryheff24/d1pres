@@ -306,8 +306,8 @@ Elevated models: `gpt-6.1-sol`, `gpt-6-astra`, `claude-opus-5-5`, `claude-sonnet
 | Codex through the plugin's companion script | yes: setup, task, status, result, cancel, alone; no reviews | yes: setup, task, status, result, cancel, alone; no reviews | CompanionForm (shell.go) |
 | The owner's sandbox-excluded programs: xcodebuild, codesign, system_profiler, codex exec | yes: alone, the line through the tripwire, no redirection into a file and no codex -o (they run outside the sandbox, so the file would be opened after the check); codex only with its own sandbox left on; codesign only to display or verify, to standard output | no | decideBash (hook.go), ExcludedForm, codexForm (shell.go) |
 | copilot (its pinned path no longer exists, it has no sandbox of its own, and --allow-tool shell grants what --allow-all was refused for) | no | no | ExcludedForm (shell.go) |
-| Read-only logs and profilers: log show and stream, xctrace export and list, sample, vmmap, footprint, malloc_history, metalperftrace overview and listen | yes: at its own path, alone, one line of plain words or '...' text, listed options only, this project's processes by PID, files in the repository and recordings only, no output files | yes: at its own path, alone, one line of plain words or '...' text, listed options only, this project's processes by PID, files in the repository and recordings only, no output files | ProfilerForm, profilerSpecs (profiler.go) |
-| Recording with Instruments: xctrace record, and exporting and removing those recordings | yes: attached by PID to one of this project's processes, an installed template from a list, at most 60 seconds, one at a time as far as the hook can see when it starts, with 40 GiB free, only into ~/Library/d1-traces, which no sandboxed or launcher command can write; removing is /bin/rm -rf of any recording there, sandbox off | yes: attached by PID to one of this project's processes, an installed template from a list, at most 60 seconds, one at a time as far as the hook can see when it starts, with 40 GiB free, only into ~/Library/d1-traces, which no sandboxed or launcher command can write; removing is /bin/rm -rf of any recording there, sandbox off | ProfilerForm, RemovalForm (profiler.go, record.go) |
+| Read-only logs and profilers: log show and stream, xctrace export and list, sample, vmmap, footprint, malloc_history, metalperftrace overview and listen | yes: at its own path, alone or behind the installed gate, one line of plain words or '...' text, listed options only, this project's processes by PID, files in the repository and recordings only, no output files | yes: at its own path, alone or behind the installed gate, one line of plain words or '...' text, listed options only, this project's processes by PID, files in the repository and recordings only, no output files | ProfilerForm, profilerSpecs (profiler.go), gatePrefix (launchergate.go) |
+| Recording with Instruments: xctrace record, and exporting and removing those recordings | yes: attached by PID to one of this project's processes, an installed template from a list, at most 60 seconds, one at a time as far as the hook can see when it is asked, with 40 GiB free, only into ~/Library/d1-traces, which no sandboxed or launcher command can write; also behind the installed gate, where it can start later than the hook looked; removing is /bin/rm -rf of any recording there, sandbox off, never behind gate | yes: attached by PID to one of this project's processes, an installed template from a list, at most 60 seconds, one at a time as far as the hook can see when it is asked, with 40 GiB free, only into ~/Library/d1-traces, which no sandboxed or launcher command can write; also behind the installed gate, where it can start later than the hook looked; removing is /bin/rm -rf of any recording there, sandbox off, never behind gate | ProfilerForm, RemovalForm (profiler.go, record.go), gatePrefix (launchergate.go) |
 | security (also sandbox-excluded) | yes: find-identity only | no | ExcludedForm (shell.go) |
 | xcrun (also sandbox-excluded) | yes: SDK queries; simctl, devicectl | no | xcrunForm (shell.go) |
 | Inspecting processes, memory and network: ps, pgrep, lsof, nettop, top, vm_stat, leaks, heap | yes: sandbox off, alone or piped into grep, head, tail, wc; no writing options; nettop and top only with -l | no | ElevatedForm, elevatedGrants (elevated.go) |
@@ -360,7 +360,8 @@ decides it per call (`containment/go/hook/elevated.go`). The ids and the dates a
     `/Applications/Xcode.app/Contents/Developer/usr/bin/xctrace` (not through `xcrun`, which picks
     the tool by `DEVELOPER_DIR`); `/usr/bin/sample`, `vmmap`, `footprint`, `malloc_history`; and
     `/usr/bin/metalperftrace overview` and `listen`;
-  - at that path only (a bare name could find a planted program on `PATH`), alone, on one line;
+  - at that path only (a bare name could find a planted program on `PATH`), alone or right behind the
+    installed gate (below), on one line;
   - the line is plain words (letters, digits, `- _ . , : / = + @ %`) or `'...'` text, read as bash
     reads it before any check, so no comment, expansion, redirection, escape or second command;
   - only the options listed per tool in `profilerSpecs`, each once;
@@ -376,16 +377,37 @@ decides it per call (`containment/go/hook/elevated.go`). The ids and the dates a
     outside the repository and in no agent sandbox's or launcher's write list, so the race above
     has nowhere to put its link (elevated `xcodebuild` and `simctl` can write there as anywhere, and
     the edit tools can put a plain file there). Every option is required, its value as the next
-    word; at most 60 seconds; one recording at a time as far as the hook can see when it starts
+    word; at most 60 seconds; one recording at a time as far as the hook can see when it is asked
     (two sent together both pass); 40 GiB must be free; the name must be new; only the templates in
     `recordTemplates`; never `--launch`. Run it in the background and let it end by itself: the
     trace is written out after the recording ends, and a killed one leaves its working files behind.
     An `xctrace` that hangs stops every later recording, and only the owner can end it.
+  - **Behind gate** (owner, 2026-12-24: recordings and exports inside gate, like all else). Any of
+    these lines may have the scheduler in front, spelled exactly, with its three options, each
+    optional, and `--`:
+    `/usr/local/libexec/d1-agent/gate --cores N --mem SIZE --name NAME -- /Applications/.../xctrace ...`.
+    The rest is judged as without it (`gatePrefix`, then `profilerWords`), and gate's own install must
+    be root-owned. Refused: any other gate, gate twice, an assignment, a wrapper or a launcher between
+    gate and the profiler, and removing a recording behind gate. A line that has any gate in front of a
+    profiler is judged here in the sandbox too, so the user's own `~/.local/bin/gate` is refused there.
+  - **What gate can do to a recorder** (read in `machine-load/gate/gate.c`, 2026-12-24; not tried):
+    - It can wait, without a limit, and says so on its output. The hook looked when it was asked:
+      by the time the recorder starts, the PID may be gone or, rarely, another program's, less than
+      40 GiB may be free, and two waiting recordings can start together. If one waits, stop that
+      background job before it starts and ask again.
+    - Short memory pauses the newest job that is not a game, which is usually the recorder
+      (`SIGSTOP`, to its processes; the recorded game goes on). It resumes when memory is back, and is
+      stopped after 10 minutes if it is not.
+    - It stops a job (`SIGTERM`, then `SIGKILL` 5 seconds later) after such a pause, or when the job
+      holds over twice the memory expected of it for 10 seconds while the Mac is close to swapping (exit
+      113). Saving a trace takes longer than those 5 seconds, so a stopped recording is most likely lost
+      and leaves its working files behind. Unknown: what `xctrace` keeps of a recording that was paused.
+    - Only the owner can exempt it, with a line in `~/.config/gate-games.conf`.
   - Those working files are in `com.apple.dt.InstrumentsCLI/path_manager` in the account's cache
     folder (`getconf DARWIN_USER_CACHE_DIR`), which is temporary space a contained program can write:
     `d1-localonly /bin/rm -rf` with the full path removes what a failed recording left there
     (`xrtmp__*`). Recording and export are refused while that folder is reached through a link. A
-    swap after that check, at any time while the recording runs, could still send xctrace's own
+    swap after that check, at any time while the recording waits or runs, could still send xctrace's own
     working files elsewhere; only taking that folder out of the profiles would close that.
   - Traces are large: remove them when read, with `/bin/rm -rf ~/Library/d1-traces/NAME.trace` (full
     path, sandbox off). That admits any recording there, another session's and the owner's too:
@@ -396,7 +418,7 @@ decides it per call (`containment/go/hook/elevated.go`). The ids and the dates a
     `malloc_history -showContent`, which prints heap contents; every tool's `-forkCorpse`;
     `footprint --all`, `--targetChildren`, `--unmapped` and process names; `metalperftrace setup`.
   - Two proposals were blocked by review (2026-10-28); every form those reviews found is a refusal
-    in `TestAccessMatrix`.
+    in `TestAccessMatrix`, bare and behind gate.
   - Never record with `xctrace` under `d1-localonly`: its profile denies `lsd`, and the trace comes
     out malformed (04.4.9).
 - **The excluded-program parser reads comments and continuations as bash does** (2026-10-28): an

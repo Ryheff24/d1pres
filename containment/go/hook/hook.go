@@ -119,8 +119,9 @@ func Decide(raw []byte, projectDirectory string, config Config) string {
 }
 
 // decideBash: a game binary named without the launcher is refused from any session. In sessions
-// in, inside or above this repository, a read-only log or profiler command is decided by
-// ProfilerForm for every model (profiler.go); a command naming one of the owner's excluded programs is
+// in, inside or above this repository, a read-only log or profiler command, the installed gate in
+// front of it or not, is decided by ProfilerForm for every model (profiler.go); a command naming one
+// of the owner's excluded programs is
 // for elevated models only and must be that command alone, and then skips the tripwire (the
 // program runs outside the sandbox by the owner's choice, and a heredoc body is its data: codex
 // prompts name protected files); any other command naming a protected file must be a pure read
@@ -333,7 +334,7 @@ func decideInRepository(call event, command string, code string, config Config) 
 		return CompanionForm(command), true
 	}
 	if RoutesToProfiler(code) {
-		if why := ProfilerForm(command, config.Root, config.Home); why != "" {
+		if why := ProfilerForm(command, config); why != "" {
 			return why, true
 		}
 		return Tripwire(command, config), true

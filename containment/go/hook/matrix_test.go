@@ -46,10 +46,32 @@ func probeEvent(t *testing.T, p probe, cwd string, transcript string) []byte {
 	return nil
 }
 
+// behindGate is a profiler or recording probe with the installed gate in front, and whether it has such
+// a form. What is admitted bare is admitted behind gate, up to the check of gate's own install; what
+// is refused bare is refused for the same reason. Removing recordings, and the companion's line, are
+// no profiler's: behind gate they are refused, for whatever reason (a reason of "" here).
+func behindGate(p probe, config Config) (gated probe, applies bool) {
+	if !strings.HasPrefix(p.row, "Read-only logs") && !strings.HasPrefix(p.row, "Recording with") {
+		return p, false
+	}
+	gated = p
+	gated.input = GatePath(config) + " --cores 2 --mem 2G --name d1-recorder -- " + p.input
+	for _, want := range []*string{&gated.elevated, &gated.other} {
+		switch profiler := RoutesToProfiler(p.input) && !isCompanion(p.input); {
+		case !profiler:
+			*want = ""
+		case *want == "":
+			*want = launched
+		}
+	}
+	return gated, true
+}
+
 // TestAccessMatrix: every row of AccessMatrix is what Decide does, for an elevated model's session
 // and for any other's. Each probe is checked for both; a cell that says "no" admits none of its row's
 // probes, a cell that says "yes" admits at least one, and every row the hook decides has probes, the
-// base cases neither kind of session gets included. agent-containment.md shows exactly MatrixTable().
+// base cases neither kind of session gets included. Every profiler and recording probe is checked a
+// second time behind the installed gate (behindGate). agent-containment.md shows exactly MatrixTable().
 func TestAccessMatrix(t *testing.T) {
 	config := fakeTree(t)
 	elevated := writeTranscript(t, config, "elevated.jsonl", assistant("claude-opus-5-5"))
@@ -298,6 +320,7 @@ func TestAccessMatrix(t *testing.T) {
 	}
 	admits := make([][2]bool, len(AccessMatrix))
 	probed := make([]bool, len(AccessMatrix))
+	gatedProbes, gatedAdmitted := 0, 0
 	for _, p := range probes {
 		index := rowOf(p.row)
 		probed[index] = true
@@ -311,6 +334,24 @@ func TestAccessMatrix(t *testing.T) {
 				admits[index][side] = true
 			}
 		}
+		gated, applies := behindGate(p, config)
+		if !applies {
+			continue
+		}
+		gatedProbes++
+		if gated.elevated == launched {
+			gatedAdmitted++
+		}
+		for side, want := range []string{gated.elevated, gated.other} {
+			transcript := []string{elevated, other}[side]
+			why := Decide(probeEvent(t, gated, config.Root, transcript), config.Root, config)
+			if why == "" || !strings.Contains(why, want) {
+				t.Errorf("behind gate, %s %q from the %s session: wanted %q, got %q", gated.kind, gated.input, []string{"elevated", "other"}[side], want, why)
+			}
+		}
+	}
+	if gatedAdmitted == 0 || gatedAdmitted == gatedProbes {
+		t.Errorf("behind gate, %d of %d probes are admitted forms: both kinds must be there", gatedAdmitted, gatedProbes)
 	}
 	for index, row := range AccessMatrix {
 		for _, cell := range []string{row.Capability, row.Elevated, row.Other, row.Enforced} {

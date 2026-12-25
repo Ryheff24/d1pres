@@ -13,7 +13,8 @@ import (
 // launcher still contains everything it runs, so gate adds a queue in front and nothing else.
 // Under gate a launcher runs a test binary, ShaderCheck or one of gatedCommands. Until 2026-12-22 game runs
 // started only outside gate (owner, 2026-12-13); now they may wait their turn in it, and outside it
-// they start as before. Servers, and the owner's own play, start only outside it.
+// they start as before. Servers, and the owner's own play, start only outside it. It may also stand
+// in front of a profiler that ProfilerForm admits (profiler.go; owner, 2026-12-24).
 
 // GatePath is the root-owned gate the launcher form accepts, spelled exactly.
 func GatePath(config Config) string {
@@ -29,15 +30,15 @@ var gatedCommands = map[string][]string{
 }
 
 // gatePrefix strips "GATE [--cores N] [--mem SIZE] [--name NAME] --" from the front of words,
-// which LauncherForm has already cleared of shell syntax and assignments. gated says whether it
-// was there; why is a refusal. Only the installed gate, spelled exactly, is accepted: a gate the
-// user's processes can write could run anything with the sandbox off.
+// which LauncherForm has already cleared of shell syntax and assignments, or ProfilerForm read as
+// literal text. gated says whether it was there; why is a refusal. Only the installed gate, spelled
+// exactly, is accepted: a gate the user's processes can write could run anything with the sandbox off.
 func gatePrefix(words []string, config Config) ([]string, bool, string) {
 	if len(words) == 0 || filepath.Base(words[0]) != "gate" {
 		return words, false, ""
 	}
 	if words[0] != GatePath(config) {
-		return nil, false, "sandbox off: " + words[0] + " is not the installed gate; a launcher command runs under gate only as " +
+		return nil, false, "sandbox off: " + words[0] + " is not the installed gate; a launcher or profiler command runs under gate only as " +
 			GatePath(config) + ", spelled exactly"
 	}
 	rest := words[1:]
@@ -59,7 +60,7 @@ func gatePrefix(words []string, config Config) ([]string, bool, string) {
 		rest = rest[2:]
 	}
 	if len(rest) == 0 || rest[0] != "--" {
-		return nil, false, "sandbox off: end gate's options with \"--\", then the launcher: " + GatePath(config) +
+		return nil, false, "sandbox off: end gate's options with \"--\", then the launcher or the profiler: " + GatePath(config) +
 			" --cores N --mem SIZE --name NAME -- " + config.LauncherDirectory + "/d1-nonet PROGRAM ARGS"
 	}
 	return rest[1:], true, ""
