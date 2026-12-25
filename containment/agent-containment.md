@@ -306,7 +306,8 @@ Elevated models: `gpt-6.1-sol`, `gpt-6-astra`, `claude-opus-5-5`, `claude-sonnet
 | Codex through the plugin's companion script | yes: setup, task, status, result, cancel, alone; no reviews | yes: setup, task, status, result, cancel, alone; no reviews | CompanionForm (shell.go) |
 | The owner's sandbox-excluded programs: xcodebuild, codesign, system_profiler, codex exec | yes: alone, the line through the tripwire, no redirection into a file and no codex -o (they run outside the sandbox, so the file would be opened after the check); codex only with its own sandbox left on; codesign only to display or verify, to standard output | no | decideBash (hook.go), ExcludedForm, codexForm (shell.go) |
 | copilot (its pinned path no longer exists, it has no sandbox of its own, and --allow-tool shell grants what --allow-all was refused for) | no | no | ExcludedForm (shell.go) |
-| Read-only logs and profilers: log show and stream, xctrace export and list, sample, vmmap, footprint, malloc_history, metalperftrace overview and listen | yes: at its own path, alone, one line of plain words or '...' text, listed options only, this project's processes by PID and files in the repository only, no output files | yes: at its own path, alone, one line of plain words or '...' text, listed options only, this project's processes by PID and files in the repository only, no output files | ProfilerForm, profilerSpecs (profiler.go) |
+| Read-only logs and profilers: log show and stream, xctrace export and list, sample, vmmap, footprint, malloc_history, metalperftrace overview and listen | yes: at its own path, alone, one line of plain words or '...' text, listed options only, this project's processes by PID, files in the repository and recordings only, no output files | yes: at its own path, alone, one line of plain words or '...' text, listed options only, this project's processes by PID, files in the repository and recordings only, no output files | ProfilerForm, profilerSpecs (profiler.go) |
+| Recording with Instruments: xctrace record, and exporting and removing those recordings | yes: attached by PID to one of this project's processes, an installed template from a list, at most 60 seconds, one at a time as far as the hook can see when it starts, with 40 GiB free, only into ~/Library/d1-traces, which no sandboxed or launcher command can write; removing is /bin/rm -rf of any recording there, sandbox off | yes: attached by PID to one of this project's processes, an installed template from a list, at most 60 seconds, one at a time as far as the hook can see when it starts, with 40 GiB free, only into ~/Library/d1-traces, which no sandboxed or launcher command can write; removing is /bin/rm -rf of any recording there, sandbox off | ProfilerForm, RemovalForm (profiler.go, record.go) |
 | security (also sandbox-excluded) | yes: find-identity only | no | ExcludedForm (shell.go) |
 | xcrun (also sandbox-excluded) | yes: SDK queries; simctl, devicectl | no | xcrunForm (shell.go) |
 | Inspecting processes, memory and network: ps, pgrep, lsof, nettop, top, vm_stat, leaks, heap | yes: sandbox off, alone or piped into grep, head, tail, wc; no writing options; nettop and top only with -l | no | ElevatedForm, elevatedGrants (elevated.go) |
@@ -364,10 +365,32 @@ decides it per call (`containment/go/hook/elevated.go`). The ids and the dates a
     reads it before any check, so no comment, expansion, redirection, escape or second command;
   - only the options listed per tool in `profilerSpecs`, each once;
   - a process only by PID, and only one of this project's (`projectProcess`, as for `kill`); a file
-    read (`xctrace export --input`, `metalperftrace overview`) only inside the repository;
-  - nothing written to a file. A check of an output path before the tool runs can be raced by an
-    agent through a link in `runs/`, so `xctrace record`, `metalperftrace collect` and every
-    `--output` stay the owner's. `sample` still writes its own report under `/tmp`.
+    read (`xctrace export --input`, `metalperftrace overview`) only inside the repository, or a
+    recording;
+  - nothing written to a file but recordings (next line). A check of an output path before the tool
+    runs can be raced by an agent through a link in `runs/`, so `metalperftrace collect` and every
+    other `--output` stay the owner's. `sample` still writes its own report under `/tmp`.
+  - **Recording with Instruments** (owner, 2026-12-24; `containment/go/hook/record.go`), sandbox off:
+    `xctrace record --template 'NAME' --attach PID --time-limit Ns --output
+    ~/Library/d1-traces/NAME.trace --no-prompt`, the path spelled out in full. That directory is
+    outside the repository and in no agent sandbox's or launcher's write list, so the race above
+    has nowhere to put its link (elevated `xcodebuild` and `simctl` can write there as anywhere, and
+    the edit tools can put a plain file there). Every option is required, its value as the next
+    word; at most 60 seconds; one recording at a time as far as the hook can see when it starts
+    (two sent together both pass); 40 GiB must be free; the name must be new; only the templates in
+    `recordTemplates`; never `--launch`. Run it in the background and let it end by itself: the
+    trace is written out after the recording ends, and a killed one leaves its working files behind.
+    An `xctrace` that hangs stops every later recording, and only the owner can end it.
+  - Those working files are in `com.apple.dt.InstrumentsCLI/path_manager` in the account's cache
+    folder (`getconf DARWIN_USER_CACHE_DIR`), which is temporary space a contained program can write:
+    `d1-localonly /bin/rm -rf` with the full path removes what a failed recording left there
+    (`xrtmp__*`). Recording and export are refused while that folder is reached through a link. A
+    swap after that check, at any time while the recording runs, could still send xctrace's own
+    working files elsewhere; only taking that folder out of the profiles would close that.
+  - Traces are large: remove them when read, with `/bin/rm -rf ~/Library/d1-traces/NAME.trace` (full
+    path, sandbox off). That admits any recording there, another session's and the owner's too:
+    remove only your own. A trace can name other programs that ran at the time; it stays on this Mac
+    like any run output.
   - Left out on purpose: `--predicate`, which can call methods in the tool; `log --pager`, which
     starts `less`; `log show --archive` (any file); `sample -e`, which opens TextEdit, and `-wait`;
     `malloc_history -showContent`, which prints heap contents; every tool's `-forkCorpse`;

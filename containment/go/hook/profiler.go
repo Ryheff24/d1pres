@@ -12,14 +12,16 @@ import (
 // read-only that cannot damage the machine is admitted). Every model may run them, elevated or not,
 // with the sandbox on or off, as ProfilerForm admits: one line of literal words, the program at its
 // own path, only the options in profilerSpecs, a process only if it is this project's, an input file
-// only inside the repository, and nothing written but the program's output on the terminal.
+// only inside the repository or a recording (record.go), and nothing written but the program's output
+// on the terminal and those recordings.
 //
 // Two proposals were blocked by review (runs/hookstage/REVIEW-profilers-*-2026-10-28.txt in
 // d1preservation). The first reused ExcludedForm: a "#" comment hid a second command, quoted
 // options passed a check on raw words, output options wrote anywhere, "3< /dev/tcp/..." connected.
 // The second checked output paths under runs/ before the tool ran, which an agent can race with a
-// link, since runs/ is the agent's to write. So no form here writes a file: xctrace record,
-// metalperftrace collect and every --output are left to the owner.
+// link, since runs/ is the agent's to write. So no form here writes a file, with one exception:
+// xctrace record, only into a directory no sandboxed command can write (record.go; owner, 2026-12-24).
+// metalperftrace collect and every other output option are left to the owner.
 
 // profilerPaths are the programs, each only at its own path. xctrace is named directly, not
 // through xcrun, which picks the tool by DEVELOPER_DIR and TOOLCHAINS.
@@ -36,12 +38,15 @@ var profilerPaths = map[string]string{
 type wordKind int
 
 const (
-	flagWord    wordKind = iota // an option with no value
-	valueWord                   // any literal value
-	pidWord                     // a PID of this project's processes (projectProcess)
-	inputWord                   // a file the tool reads, inside the repository
-	numberWord                  // digits, with at most one "." (a duration or interval)
-	addressWord                 // a hexadecimal address, 0x...
+	flagWord      wordKind = iota // an option with no value
+	valueWord                     // any literal value
+	pidWord                       // a PID of this project's processes (projectProcess)
+	inputWord                     // a file the tool reads, inside the repository or a recording
+	numberWord                    // digits, with at most one "." (a duration or interval)
+	addressWord                   // a hexadecimal address, 0x...
+	templateWord                  // one of recordTemplates
+	limitWord                     // whole seconds, up to maxRecordSeconds
+	recordingWord                 // a recording that does not exist yet (newRecording)
 )
 
 // profilerSpec is one admitted program and subcommand: its options, the kinds of its positional
@@ -67,8 +72,8 @@ func with(m map[string]wordKind, kind wordKind, names ...string) map[string]word
 }
 
 // profilerSpecs, by "program" or "program subcommand". Left out on purpose: every option that
-// writes a file (--output, -o, sample -file, footprint --json, metalperftrace collect, xctrace
-// record); --predicate (an NSPredicate can call methods in the tool); log --pager (starts less);
+// writes a file (--output, -o, sample -file, footprint --json, metalperftrace collect), but for
+// xctrace record's into TraceDirectory (record.go); --predicate (an NSPredicate can call methods in the tool); log --pager (starts less);
 // sample -e (opens TextEdit) and -wait (waits for a process not yet started); malloc_history
 // -showContent (prints heap contents); every -forkCorpse; footprint --all, --targetChildren,
 // --unmapped and process names (they reach other processes); metalperftrace setup (changes a
@@ -79,8 +84,10 @@ var profilerSpecs = map[string]profilerSpec{
 	"log stream": {options: with(options(flagWord, "--source", "--mach-continuous-time", "--unreliable", "--ignore-dropped"),
 		valueWord, "--color", "--level", "--process", "--style", "--timeout", "--type")},
 	"xctrace export": {options: with(with(options(flagWord, "--toc", "--quiet"), valueWord, "--xpath"), inputWord, "--input"), required: []string{"--input"}},
-	"xctrace list":   {positionals: []wordKind{valueWord}, max: 1, choices: []string{"templates", "instruments"}},
-	"sample":         {options: options(flagWord, "-mayDie", "-fullPaths"), positionals: []wordKind{pidWord, numberWord, numberWord}, max: 3},
+	"xctrace record": {options: with(with(with(with(options(flagWord, "--no-prompt"), templateWord, "--template"), pidWord, "--attach"), limitWord, "--time-limit"), recordingWord, "--output"),
+		required: []string{"--template", "--attach", "--time-limit", "--output", "--no-prompt"}},
+	"xctrace list": {positionals: []wordKind{valueWord}, max: 1, choices: []string{"templates", "instruments"}},
+	"sample":       {options: options(flagWord, "-mayDie", "-fullPaths"), positionals: []wordKind{pidWord, numberWord, numberWord}, max: 3},
 	"vmmap": {options: options(flagWord, "-s", "-sortBySize", "-w", "-wide", "-v", "-verbose", "-attributes", "-pages", "-interleaved", "-submap", "-allSplitLibs", "-noCoalesce", "-summary"),
 		positionals: []wordKind{pidWord, addressWord}, max: 2},
 	"footprint": {options: with(with(options(flagWord, "-v", "-w", "--wide", "--swapped", "--wired", "--vmObjectDirty", "--sysFootprint"),
@@ -130,8 +137,8 @@ func RoutesToProfiler(code string) bool {
 }
 
 // ProfilerForm returns "" when command is one of profilerSpecs, alone, on one line, or why not.
-// root is the repository.
-func ProfilerForm(command string, root string) string {
+// root is the repository, home the account's home directory.
+func ProfilerForm(command string, root string, home string) string {
 	if strings.ContainsAny(command, "\n\r") {
 		return "a profiler runs as one line: no second line, heredoc or line continuation"
 	}
@@ -155,7 +162,7 @@ func ProfilerForm(command string, root string) string {
 	}
 	spec, known := profilerSpecs[name]
 	if !known {
-		return name + " is not one of the admitted profilers: " + strings.Join(specNames(), ", ") + " (nothing that writes a file: xctrace record and metalperftrace collect are the owner's)"
+		return name + " is not one of the admitted profilers: " + strings.Join(specNames(), ", ") + " (metalperftrace collect and the like, which write files, are the owner's)"
 	}
 	var positionals []string
 	seen := map[string]bool{}
@@ -174,6 +181,9 @@ func ProfilerForm(command string, root string) string {
 			return option + " appears twice"
 		}
 		seen[option] = true
+		if hasValue && name == "xctrace record" {
+			return option + " takes its value as the next word" // its man page has no "=" form: a limit it ignored would be none
+		}
 		if kind == flagWord {
 			if hasValue {
 				return option + " takes no value"
@@ -187,7 +197,7 @@ func ProfilerForm(command string, root string) string {
 			index++
 			value = rest[index]
 		}
-		if why := checkWord(kind, value, root); why != "" {
+		if why := checkWord(kind, value, root, home); why != "" {
 			return option + ": " + why
 		}
 	}
@@ -207,15 +217,15 @@ func ProfilerForm(command string, root string) string {
 	}
 	for index, word := range positionals {
 		kind := spec.positionals[min(index, len(spec.positionals)-1)]
-		if why := checkWord(kind, word, root); why != "" {
+		if why := checkWord(kind, word, root, home); why != "" {
 			return name + " " + word + ": " + why
 		}
 	}
-	return ""
+	return xctraceReady(name)
 }
 
 // checkWord returns "" when word is what kind asks for.
-func checkWord(kind wordKind, word string, root string) string {
+func checkWord(kind wordKind, word string, root string, home string) string {
 	switch kind {
 	case pidWord:
 		pid, err := strconv.Atoi(word)
@@ -226,7 +236,16 @@ func checkWord(kind wordKind, word string, root string) string {
 			return "profilers look only at this project's processes, not " + why
 		}
 	case inputWord:
+		if recordingPath(word, home) == "" {
+			return existingRecording(word)
+		}
 		return inputPath(word, root)
+	case templateWord:
+		return recordTemplate(word)
+	case limitWord:
+		return recordLimit(word)
+	case recordingWord:
+		return newRecording(word, home)
 	case numberWord:
 		if _, err := strconv.ParseFloat(word, 64); err != nil || strings.Trim(word, "0123456789.") != "" {
 			return "a number"

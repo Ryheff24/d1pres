@@ -12,7 +12,7 @@ func TestProfilerFormEdges(t *testing.T) {
 	if RoutesToProfiler("A=1 ; /usr/bin/true") {
 		t.Error("a segment of assignments only routes to ProfilerForm")
 	}
-	if why := ProfilerForm("", t.TempDir()); why != "no command" {
+	if why := ProfilerForm("", t.TempDir(), t.TempDir()); why != "no command" {
 		t.Errorf("empty command: got %q", why)
 	}
 	missing := filepath.Join(t.TempDir(), "missing")
