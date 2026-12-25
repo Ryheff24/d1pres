@@ -31,9 +31,11 @@ so the game checks for itself.
 2. **`d1-nonet CMD`** — the game profile (`containment/go/profiles/game.sb`), applied by the
    launcher and proved by the C gate (`containment/c/d1netgate.c`), which is called first in `main`
    of `d1-recomp`, `d1-oracle` and `d1-replay` and again in `d1run_start`. Game code and every test,
-   and one tool that needs the graphics device: `d1-server/target/gfx-build/d1-shader-compile`, which
-   gives the ready-made shaders to Metal (`ShaderCheck` in `containment/go/hook/hook.go`). It runs no
-   game code and carries no C gate; the launcher's profile is what contains it.
+   and two tools that need the graphics device, both in `d1-server/target/gfx-build/`:
+   `d1-shader-compile`, which gives the ready-made shaders to Metal, and `d1-ahead-check`, which asks
+   the chip whether it takes shaders made ahead (`ShaderChecks` in `containment/go/hook/hook.go`).
+   They run none of the game's processor code and carry no C gate; the launcher's profile is what
+   contains them.
 3. **`d1-localonly CMD`** — the this-Mac-only profile (`containment/go/profiles/local.sb`). Servers
    and the tools that talk to them. Never a game binary, never a test.
 

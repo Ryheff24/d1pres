@@ -673,7 +673,7 @@ func isAssignment(word string) bool {
 // LauncherForm accepts one plain command: D1_* assignments (never D1_NET*), then optionally the
 // installed gate with its options and "--" (launchergate.go says around what), then a launcher from
 // the launcher directory spelled exactly, then the program by absolute path (for d1-nonet, a game
-// binary or a test binary built in this repository, or ShaderCheck; for d1-localonly, anything but
+// binary or a test binary built in this repository, or one of ShaderChecks; for d1-localonly, anything but
 // a game binary or a test), then arguments. No quotes, $, backquotes, ; & | < > or newlines, so the
 // gate and the launcher are the only programs the shell starts, and nothing but D1_* variables is
 // added to the environment they start with. It returns the launcher.
@@ -705,10 +705,10 @@ func LauncherForm(command string, config Config) (string, string) {
 	}
 	isGame := slices.Contains(gate.GameBinaries, filepath.Base(words[1]))
 	switch {
-	case words[0] == nonet && !isTestBinary(words[1], config) && words[1] != ShaderCheck(config) && (!isGame || words[1] != filepath.Join(config.Root, "d1-server/target/release", filepath.Base(words[1]))):
+	case words[0] == nonet && !isTestBinary(words[1], config) && !slices.Contains(ShaderChecks(config), words[1]) && (!isGame || words[1] != filepath.Join(config.Root, "d1-server/target/release", filepath.Base(words[1]))):
 		return "", "sandbox off: d1-nonet runs only a game binary in " + filepath.Join(config.Root, "d1-server/target/release") +
 			", a cargo test binary in " + filepath.Join(config.Root, "d1-server/target/{debug,release}/deps") +
-			", a Go test binary " + filepath.Join(config.Root, "testbin/<name>.test") + " or " + ShaderCheck(config)
+			", a Go test binary " + filepath.Join(config.Root, "testbin/<name>.test") + " or " + strings.Join(ShaderChecks(config), " or ")
 	case words[0] == localonly && (isGame || !filepath.IsAbs(words[1])):
 		return "", "sandbox off: d1-localonly runs a program named by its absolute path, never a game binary (those run under d1-nonet)"
 	case words[0] == localonly && runsTests(words[1:], config):
@@ -722,13 +722,25 @@ func LauncherForm(command string, config Config) (string, string) {
 	return words[0], ""
 }
 
-// ShaderCheck is the one program besides game and test binaries that d1-nonet may run with the agent
-// sandbox off: it gives every ready-made shader to Metal and marks the set when none is refused, and
-// without that mark the game makes its shaders while it is played (spec 04.98 section 8). It needs the
-// graphics device, which the agent sandbox does not have, and no network, which d1-nonet takes away.
-// It is this one path and not the folder, which also holds the renderer's other programs.
+// ShaderChecks are the only programs besides game and test binaries that d1-nonet may run with the agent
+// sandbox off. Both need the graphics device, which the agent sandbox does not have, and no network,
+// which d1-nonet takes away. They are these two paths and not the folder, which also holds the
+// renderer's other programs.
+func ShaderChecks(config Config) []string {
+	return []string{ShaderCheck(config), AheadCheck(config)}
+}
+
+// ShaderCheck gives every ready-made shader to Metal and marks the set when none is refused, and
+// without that mark the game makes its shaders while it is played (spec 04.98 section 8).
 func ShaderCheck(config Config) string {
 	return filepath.Join(config.Root, "d1-server/target/gfx-build/d1-shader-compile")
+}
+
+// AheadCheck asks the graphics chip whether it takes shaders and pipelines made ahead by Apple's
+// offline tools, so that the game compiles none while it is played (spec 04.4.23 section 7; owner,
+// 2026-12-24). It ends itself after 60 seconds.
+func AheadCheck(config Config) string {
+	return filepath.Join(config.Root, "d1-server/target/gfx-build/d1-ahead-check")
 }
 
 // runsTests reports whether a program and its arguments run tests: a test binary, or cargo or go
