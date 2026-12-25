@@ -68,6 +68,14 @@ func TestAccessMatrix(t *testing.T) {
 	writeTree(t, config.Root, []string{"runs/t.trace"})
 	writeTree(t, config.Home, []string{"x"})
 	xt := "/Applications/Xcode.app/Contents/Developer/usr/bin/xctrace"
+	traces := TraceDirectory(config.Home)
+	writeTree(t, config.Home, []string{"Library/d1-traces/old.trace/data"})
+	if err := os.Symlink(outside, filepath.Join(traces, "link.trace")); err != nil {
+		t.Fatal(err)
+	}
+	record := xt + " record --template 'Time Profiler' --attach 4001"
+	complete := record + " --time-limit 30s --output " + traces + "/new.trace --no-prompt"
+	quietMac(t)
 	readProcess = func(pid int) (string, string, string) {
 		switch pid {
 		case 4001:
@@ -138,8 +146,8 @@ func TestAccessMatrix(t *testing.T) {
 		{"Read-only logs", "off", "/usr/bin/log show --last 1m # <<'EOF'\nexec /usr/bin/touch /tmp/owned\nEOF", "one line", "one line"},
 		{"Read-only logs", "off", "/usr/bin/log show --last 1m # \\\n/usr/bin/touch /tmp/owned", "one line", "one line"},
 		{"Read-only logs", "off", "/usr/bin/log show --last 1m #x", "shell syntax", "shell syntax"},
-		{"Read-only logs", "off", xt + " record --template 'Time Profiler' '--launch' -- /bin/sh -c 'exec /usr/bin/true' --attach", "is not one of the admitted", "is not one of the admitted"},
-		{"Read-only logs", "off", xt + " record --template 'Time Profiler' --attach 4001 --output " + runs + "/a.trace", "is not one of the admitted", "is not one of the admitted"},
+		{"Recording with", "off", xt + " record --template 'Time Profiler' '--launch' -- /bin/sh -c 'exec /usr/bin/true' --attach", "--launch is not admitted", "--launch is not admitted"},
+		{"Recording with", "off", record + " --output " + runs + "/a.trace", "a recording is", "a recording is"},
 		{"Read-only logs", "off", "/usr/bin/sample 4001 1 '-file' /tmp/owned", "-file is not admitted", "-file is not admitted"},
 		{"Read-only logs", "off", "/usr/bin/sample 4001 1 '-e'", "-e is not admitted", "-e is not admitted"},
 		{"Read-only logs", "off", "/usr/bin/sample 4001 1 -fi''le /tmp/owned", "-file is not admitted", "-file is not admitted"},
@@ -203,6 +211,52 @@ func TestAccessMatrix(t *testing.T) {
 		{"Read-only logs", "off", "/usr/bin/sample 4001 5 1 4001", "sample takes at most 3 words", "sample takes at most 3 words"},
 		{"Read-only logs", "off", xt + " list devices", "xctrace list is one of", "xctrace list is one of"},
 		{"Read-only logs", "off", xt + " list", "xctrace list is one of", "xctrace list is one of"},
+		// Recording with Instruments (record.go): the admitted forms, then what must stay refused.
+		{"Recording with", "off", complete, "", ""},
+		{"Recording with", "off", xt + " record --no-prompt --output " + traces + "/new.trace --time-limit 60s --attach 4001 --template 'Metal System Trace'", "", ""},
+		{"Recording with", "off", record + " --time-limit=30s", "as the next word", "as the next word"},
+		{"Recording with", "off", record + " --time-limit 30s --no-prompt --output " + traces + "/a.trace.x", "a recording is", "a recording is"},
+		{"Recording with", "off", record + " --time-limit 30s --no-prompt --output " + traces + "/.a.trace", "a recording is", "a recording is"},
+		{"Recording with", "off", record + " --time-limit 30s --no-prompt --output " + traces + "//a.trace", "a recording is", "a recording is"},
+		{"Recording with", "off", record + " --time-limit 30s --no-prompt --output " + traces + "/./a.trace", "a recording is", "a recording is"},
+		{"Recording with", "off", xt + " export --input " + traces + "/old.trace --toc", "", ""},
+		{"Recording with", "off", "/bin/rm -rf " + traces + "/old.trace", "", ""},
+		{"Recording with", "off", "/bin/rm -rf " + traces + "/old.trace " + traces + "/link.trace", "", ""},
+		{"Recording with", "off", complete + " --launch=/bin/sh", "--launch is not admitted", "--launch is not admitted"},
+		{"Recording with", "off", complete + " /bin/sh", "takes at most 0 words", "takes at most 0 words"},
+		{"Recording with", "off", complete + " --all-processes", "--all-processes is not admitted", "--all-processes is not admitted"},
+		{"Recording with", "off", complete + " --package " + trace, "--package is not admitted", "--package is not admitted"},
+		{"Recording with", "off", complete + " --instrument x", "--instrument is not admitted", "--instrument is not admitted"},
+		{"Recording with", "off", complete + "; /usr/bin/true", "shell syntax", "shell syntax"},
+		{"Recording with", "off", record + " --time-limit 30s --no-prompt --output " + traces + "/../x.trace", "a recording is", "a recording is"},
+		{"Recording with", "off", record + " --time-limit 30s --no-prompt --output " + traces + "/old.trace/x.trace", "a recording is", "a recording is"},
+		{"Recording with", "off", record + " --time-limit 30s --no-prompt --output " + traces + "/.zshrc", "a recording is", "a recording is"},
+		{"Recording with", "off", record + " --time-limit 30s --no-prompt --output " + traces + "/old.trace", "already exists", "already exists"},
+		{"Recording with", "off", record + " --time-limit 30s --no-prompt --output " + traces + "/link.trace", "already exists", "already exists"},
+		{"Recording with", "off", record + " --time-limit 30s --no-prompt", "needs --output", "needs --output"},
+		{"Recording with", "off", record + " --no-prompt --output " + traces + "/new.trace", "needs --time-limit", "needs --time-limit"},
+		{"Recording with", "off", record + " --time-limit 30s --output " + traces + "/new.trace", "needs --no-prompt", "needs --no-prompt"},
+		{"Recording with", "off", xt + " record --template 'Time Profiler' --time-limit 30s --no-prompt --output " + traces + "/new.trace", "needs --attach", "needs --attach"},
+		{"Recording with", "off", xt + " record --attach 4001 --time-limit 30s --no-prompt --output " + traces + "/new.trace", "needs --template", "needs --template"},
+		{"Recording with", "off", record + " --time-limit 61s", "a time limit is", "a time limit is"},
+		{"Recording with", "off", record + " --time-limit 30m", "a time limit is", "a time limit is"},
+		{"Recording with", "off", record + " --time-limit 0s", "a time limit is", "a time limit is"},
+		{"Recording with", "off", xt + " record --template " + trace, "a template is one of", "a template is one of"},
+		{"Recording with", "off", xt + " record --template 'Time Profiler' --attach 4003", "only at this project's processes", "only at this project's processes"},
+		{"Recording with", "off", xt + " record --template 'Time Profiler' --attach Safari", "PID", "PID"},
+		{"Recording with", "off", xt + " export --input " + traces + "/link.trace --toc", "is a link", "is a link"},
+		{"Recording with", "off", xt + " export --input " + traces + "/none.trace --toc", "cannot be read", "cannot be read"},
+		{"Recording with", "off", "/bin/rm -rf " + traces, "a recording is", "a recording is"},
+		{"Recording with", "off", "/bin/rm -rf " + traces + "/", "a recording is", "a recording is"},
+		{"Recording with", "off", "/bin/rm -rf " + traces + "/..", "a recording is", "a recording is"},
+		{"Recording with", "off", "/bin/rm -rf " + traces + "/old.trace/data", "a recording is", "a recording is"},
+		{"Recording with", "off", "/bin/rm -rf " + traces + "/old.trace " + outside, "a recording is", "a recording is"},
+		{"Recording with", "off", "/bin/rm -rf " + traces + "/*.trace", "shell syntax", "shell syntax"},
+		{"Recording with", "off", "/bin/rm -rf " + traces + "/old.trace; /usr/bin/true", "shell syntax", "shell syntax"},
+		{"Recording with", "off", "/bin/rm -rf " + traces + "/old.trace\n/usr/bin/true", "one line", "one line"},
+		{"Recording with", "off", "/bin/rm -r " + traces + "/old.trace", "removed with /bin/rm -rf", "removed with /bin/rm -rf"},
+		{"Recording with", "off", "/bin/rm -rf " + outside, "is not a launcher", "is not a launcher"},
+		{"Recording with", "off", "rm -rf " + traces + "/old.trace", "is not a launcher", "is not a launcher"},
 		{"security", "bash", "security find-identity -p codesigning", "", onlyElevated},
 		{"security", "bash", "security find-generic-password -w -s x", "security find-identity", onlyElevated},
 		{"xcrun", "bash", "xcrun --show-sdk-path", "", onlyElevated},

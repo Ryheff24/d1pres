@@ -236,7 +236,9 @@ ARGS` or `.../d1-localonly /abs/program ARGS`, from a root-owned install; a game
 without `d1-nonet` is refused from any session; the read-only logs and profilers (`log show|stream`,
 `xctrace export|list`, `sample`, `vmmap`, `footprint`, `malloc_history`, `metalperftrace
 overview|listen`) pass for every model only as `ProfilerForm` (`hook/profiler.go`) admits: at
-their own path, one line of literal words, listed options, this project's PIDs, no output files; a
+their own path, one line of literal words, listed options, this project's PIDs, no output files;
+`xctrace record` the same way, at most 60 seconds, one at a time, only into `~/Library/d1-traces` (made by
+`install.sh`), where `/bin/rm -rf` of a recording is admitted too (`hook/record.go`); a
 command naming one of your other excluded programs
 (`xcrun`, `xcodebuild`, `codesign`, `security`, `system_profiler`, `codex exec`, `copilot -p` never with `--allow-all*` or `--yolo`)
 passes only as that one command, a heredoc allowed, no redirection into a file (only `/dev/null`,

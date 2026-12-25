@@ -80,6 +80,10 @@ elif [ -z "${D1_ORKEY_REF:-}" ]; then
   echo "d1-orkey: no D1_ORKEY_REF, so no env file; the key comes from the login Keychain (service d1-orkey, account openrouter)"
 fi
 sudo install -o root -g wheel -m 0644 "$build/libd1testgate.a" "$install_dir/"
+# Where agents may record with Instruments (hook/record.go): in $HOME, which no agent sandbox and no
+# launcher profile allows writing, so a checked output name cannot be swapped for a link.
+if [ -L "$HOME/Library/d1-traces" ]; then echo "FAIL $HOME/Library/d1-traces is a link"; exit 2; fi
+mkdir -p "$HOME/Library/d1-traces"
 # The Keychain item trusts one d1-orkey build by its code hash; this install made a new one, which
 # refuses at start (it shows no dialog) until the key is stored again from it.
 echo "d1-orkey: new build; store the key again: $install_dir/d1-orkey store-key, then launchctl kickstart -k gui/$(id -u)/com.d1preservation.orkey"

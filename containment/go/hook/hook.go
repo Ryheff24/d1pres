@@ -333,7 +333,7 @@ func decideInRepository(call event, command string, code string, config Config) 
 		return CompanionForm(command), true
 	}
 	if RoutesToProfiler(code) {
-		if why := ProfilerForm(command, config.Root); why != "" {
+		if why := ProfilerForm(command, config.Root, config.Home); why != "" {
 			return why, true
 		}
 		return Tripwire(command, config), true
@@ -359,10 +359,13 @@ func decideInRepository(call event, command string, code string, config Config) 
 	return "", false
 }
 
-// decideSandboxOff applies the sandbox-off rules: the launcher form, or an elevated tool from an
-// elevated model's session. A launcher command under gate (launchergate.go) needs the gate's
-// install to be root-owned too, as the launcher's is.
+// decideSandboxOff applies the sandbox-off rules: removing Instruments recordings (record.go), the
+// launcher form, or an elevated tool from an elevated model's session. A launcher command under gate
+// (launchergate.go) needs the gate's install to be root-owned too, as the launcher's is.
 func decideSandboxOff(call event, command string, config Config) string {
+	if why, decided := RemovalForm(command, config.Home); decided {
+		return why
+	}
 	launcher, why := LauncherForm(command, config)
 	if why == "" {
 		if usesGate(command, config) {
