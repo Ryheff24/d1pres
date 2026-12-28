@@ -23,9 +23,10 @@ func GatePath(config Config) string {
 
 // gatedCommands are the game binaries gate may queue, by name in d1-server/target/release, each with
 // the first arguments it may have there. d1-srv play is left out: the owner at the machine never
-// waits in a queue.
+// waits in a queue. d1-recomp difftest tries each kind of instruction against the original's under
+// Rosetta; d1-recomp itself refuses it outside gate, as heavy work.
 var gatedCommands = map[string][]string{
-	"d1-recomp": {"emit", "run"},
+	"d1-recomp": {"emit", "run", "difftest"},
 	"d1-srv":    {"number", "walkthrough", "queue"},
 }
 
@@ -81,7 +82,7 @@ func gatedProgram(words []string, config Config) string {
 	if len(words) >= 2 && words[0] == nonet && (isTestBinary(words[1], config) || slices.Contains(ShaderChecks(config), words[1])) {
 		return ""
 	}
-	return "sandbox off: under gate " + nonet + " runs only d1-recomp emit or run, d1-srv number, walkthrough or queue (both in " +
+	return "sandbox off: under gate " + nonet + " runs only d1-recomp emit, run or difftest, d1-srv number, walkthrough or queue (both in " +
 		release + "), a test binary or " + strings.Join(ShaderChecks(config), " or ") + "; servers and the owner's play start outside gate"
 }
 
