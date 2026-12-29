@@ -488,7 +488,7 @@ func runsTestsInSandbox(command string, config Config) string {
 		// refuse themselves in another sandbox (the test gate), but the containment module's own
 		// (testbin/hook.test) carries no gate, and it ran and passed inside the agent sandbox
 		// (agent probe, 2026-11-04).
-		builtTest := isTestBinary(words[0], config) || strings.HasSuffix(words[0], ".test")
+		builtTest := isTestBinary(words[0], config) || strings.HasSuffix(words[0], ".test") || isRendererTest(program)
 		if !builtTest && (program != "go" && program != "cargo" || !slices.ContainsFunc(words[1:], isTestSubcommand) || onlyBuilds(program, words[1:])) {
 			continue
 		}
@@ -497,7 +497,8 @@ func runsTestsInSandbox(command string, config Config) string {
 			"binary with the sandbox off: \"cargo test --no-run -p CRATE\" prints each Executable, then " +
 			config.LauncherDirectory + "/d1-nonet " + filepath.Join(config.Root, "d1-server/target/debug/deps") + "/CRATE-HASH [filter]; " +
 			"for Go, \"go test -c -o " + filepath.Join(config.Root, "testbin") + "/ ./internal/...\", then " +
-			config.LauncherDirectory + "/d1-nonet " + filepath.Join(config.Root, "testbin") + "/NAME.test [-test.run X]"
+			config.LauncherDirectory + "/d1-nonet " + filepath.Join(config.Root, "testbin") + "/NAME.test [-test.run X]; " +
+			"for the renderer, copy the built test to " + filepath.Join(config.Root, "testbin/gfx") + "/d1-NAME-tests and run it there the same way"
 	}
 	return ""
 }
@@ -760,7 +761,7 @@ func runsTests(words []string, config Config) bool {
 	if len(words) == 0 {
 		return false
 	}
-	if isTestBinary(words[0], config) || strings.HasSuffix(words[0], ".test") || slices.Contains(ChipTests(config), words[0]) {
+	if isTestBinary(words[0], config) || strings.HasSuffix(words[0], ".test") || isRendererTest(filepath.Base(words[0])) {
 		return true
 	}
 	program := filepath.Base(words[0])
@@ -782,6 +783,9 @@ func runsTests(words []string, config Config) bool {
 // writes crate names there with "_", so the one "-" is the hash separator.
 func isTestBinary(path string, config Config) bool {
 	directory, name := filepath.Split(path)
+	if directory == filepath.Join(config.Root, "testbin/gfx")+"/" {
+		return isRendererTest(name)
+	}
 	if directory == filepath.Join(config.Root, "testbin")+"/" {
 		stem, found := strings.CutSuffix(name, ".test")
 		return found && stem != "" && strings.Trim(stem, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == ""
@@ -805,6 +809,16 @@ func isTestBinary(path string, config Config) bool {
 		}
 	}
 	return true
+}
+
+// isRendererTest reports whether name is that of one of the renderer's test programs, d1-<name>-tests.
+// They carry no test gate, and 66 of them ran in the agent sandbox on 2026-12-29 because nothing knew
+// them as tests. By this name they are refused there and under d1-localonly, wherever they lie;
+// d1-nonet runs them from <root>/testbin/gfx/ (isTestBinary).
+func isRendererTest(name string) bool {
+	stem, found := strings.CutSuffix(name, "-tests")
+	stem, prefixed := strings.CutPrefix(stem, "d1-")
+	return found && prefixed && stem != "" && strings.Trim(stem, "abcdefghijklmnopqrstuvwxyz0123456789-") == ""
 }
 
 // isAlphanumeric reports whether character is an ASCII letter or digit.

@@ -101,6 +101,10 @@ on it. A test that needs a socket fails, visibly, and gets an in-memory transpor
   `/usr/local/libexec/d1-agent/d1-nonet /abs/d1-server/target/debug/deps/CRATE-HASH [filter]`.
   Go: `go test -c -o /abs/testbin/ ./internal/...`, then
   `/usr/local/libexec/d1-agent/d1-nonet /abs/testbin/server.test [-test.run X]`.
+  The renderer: build, copy the program to `/abs/testbin/gfx/`, then
+  `/usr/local/libexec/d1-agent/d1-nonet /abs/testbin/gfx/d1-NAME-tests [arguments]`. Those carry no
+  test gate; the launcher's profile contains them, and the hook knows them by their name
+  (`isRendererTest`): refused in the agent sandbox and under `d1-localonly`, wherever they lie.
   The profile lets a test write only to temporary space and `runs/`.
 - **The hook refuses a test run inside the agent sandbox** (`runsTestsInSandbox`, 2026-10-31):
   `go test` and `cargo test` (`bench`, `nextest` and cargo's `t` included) are refused unless they
