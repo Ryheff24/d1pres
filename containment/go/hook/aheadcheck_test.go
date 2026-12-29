@@ -9,7 +9,7 @@ import (
 )
 
 // TestHookAheadCheck (owner, 2026-12-24): d1-nonet runs the check of shaders made ahead with the agent
-// sandbox off, plain and under gate, at its one path. The list holds two programs and no third, so a
+// sandbox off, plain and under gate, at its one path. The list holds four programs and no fifth, so a
 // new one cannot come in unseen. Refused: the same program with no launcher, under the launcher for
 // servers, behind the user's own gate, by another path or name, from a worktree, with shell syntax or
 // a network variable, and the folder's other programs.
@@ -18,7 +18,7 @@ func TestHookAheadCheck(t *testing.T) {
 	nonet := config.LauncherDirectory + "/d1-nonet"
 	folder := config.Root + "/d1-server/target/gfx-build/"
 	check := folder + "d1-ahead-check"
-	if want := []string{folder + "d1-shader-compile", check}; !slices.Equal(hook.ShaderChecks(config), want) {
+	if want := []string{folder + "d1-shader-compile", check, folder + "d1-join-metal-tests", folder + "d1-clear-metal-tests"}; !slices.Equal(hook.ShaderChecks(config), want) {
 		t.Fatalf("the shader checks are %v, want %v", hook.ShaderChecks(config), want)
 	}
 	arguments := " " + config.Root + "/runs/ahead/small"
