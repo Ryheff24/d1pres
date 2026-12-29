@@ -723,11 +723,11 @@ func LauncherForm(command string, config Config) (string, string) {
 }
 
 // ShaderChecks are the only programs besides game and test binaries that d1-nonet may run with the agent
-// sandbox off. Both need the graphics device, which the agent sandbox does not have, and no network,
-// which d1-nonet takes away. They are these two paths and not the folder, which also holds the
+// sandbox off. All need the graphics device, which the agent sandbox does not have, and no network,
+// which d1-nonet takes away. They are these four paths and not the folder, which also holds the
 // renderer's other programs.
 func ShaderChecks(config Config) []string {
-	return []string{ShaderCheck(config), AheadCheck(config)}
+	return append([]string{ShaderCheck(config), AheadCheck(config)}, ChipTests(config)...)
 }
 
 // ShaderCheck gives every ready-made shader to Metal and marks the set when none is refused, and
@@ -743,15 +743,24 @@ func AheadCheck(config Config) string {
 	return filepath.Join(config.Root, "d1-server/target/gfx-build/d1-ahead-check")
 }
 
-// runsTests reports whether a program and its arguments run tests: a test binary, or cargo or go
-// with a test, bench or nextest subcommand (cargo's t alias included), behind any of
+// ChipTests draw made-up pictures on the graphics chip in the renderer's old way and in its new one and
+// compare every byte of the planes, depth and stencil included, which a picture of the game does not
+// show (spec 04.4.41; owner, 2026-12-29): records joined in one command buffer, and clears without a
+// pass of their own. They are tests, so d1-localonly refuses them (runsTests).
+func ChipTests(config Config) []string {
+	folder := filepath.Join(config.Root, "d1-server/target/gfx-build")
+	return []string{filepath.Join(folder, "d1-join-metal-tests"), filepath.Join(folder, "d1-clear-metal-tests")}
+}
+
+// runsTests reports whether a program and its arguments run tests: a test binary, one of ChipTests, or
+// cargo or go with a test, bench or nextest subcommand (cargo's t alias included), behind any of
 // commandWrappers ("d1-localonly /usr/bin/env go test").
 func runsTests(words []string, config Config) bool {
 	words = commandWords(words)
 	if len(words) == 0 {
 		return false
 	}
-	if isTestBinary(words[0], config) || strings.HasSuffix(words[0], ".test") {
+	if isTestBinary(words[0], config) || strings.HasSuffix(words[0], ".test") || slices.Contains(ChipTests(config), words[0]) {
 		return true
 	}
 	program := filepath.Base(words[0])
